@@ -222,11 +222,11 @@ def idu_device_info(idu: IndoorUnit, space: Space | None = None) -> DeviceInfo:
         model=_clean(idu.model_sku) or "Indoor Unit",
     )
     if serial:
-        info["serial_number"] = serial
+        info.serial_number = serial
     if _clean(idu.firmware_version):
-        info["sw_version"] = idu.firmware_version
+        info.sw_version = idu.firmware_version
     if space is not None:
-        info["suggested_area"] = space.name
+        info.suggested_area = space.name
     return info
 
 
@@ -249,11 +249,11 @@ def odu_device_info(odu: OutdoorUnit, via_device_id: str | None = None) -> Devic
         model=_clean(odu.model_sku) or "Outdoor Unit",
     )
     if serial:
-        info["serial_number"] = serial
+        info.serial_number = serial
     if _clean(odu.firmware_version):
-        info["sw_version"] = odu.firmware_version
+        info.sw_version = odu.firmware_version
     if via_device_id is not None:
-        info["via_device_id"] = via_device_id
+        info.via_device_id = via_device_id
     return info
 
 
@@ -287,11 +287,11 @@ def controller_device_info(
         model=_clean(ctrl.model_sku) or "Dial",
     )
     if _clean(ctrl.serial_number):
-        info["serial_number"] = ctrl.serial_number
+        info.serial_number = ctrl.serial_number
     if _clean(ctrl.firmware_version):
-        info["sw_version"] = ctrl.firmware_version
+        info.sw_version = ctrl.firmware_version
     if via_device_id is not None:
-        info["via_device_id"] = via_device_id
+        info.via_device_id = via_device_id
     return info
 
 
@@ -312,7 +312,7 @@ def remote_sensor_device_info(
         model="Remote Sensor",
     )
     if via_device_id is not None:
-        info["via_device_id"] = via_device_id
+        info.via_device_id = via_device_id
     return info
 
 
@@ -339,7 +339,7 @@ def ctrl_remote_sensor_device_info(
         model="Zone Sensor",
     )
     if via_device_id is not None:
-        info["via_device_id"] = via_device_id
+        info.via_device_id = via_device_id
     return info
 
 
