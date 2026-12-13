@@ -258,7 +258,7 @@ def test_unique_id(coordinator) -> None:
 
 def test_device_info(coordinator) -> None:
     info = _entity(coordinator).device_info
-    assert (DOMAIN, "i_idu-001") in info["identifiers"]
+    assert (DOMAIN, "i_idu-001") in info.identifiers
 
 
 # ── Availability ──────────────────────────────────────────────────────────────

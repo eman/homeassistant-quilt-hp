@@ -70,7 +70,7 @@ async def test_schedule_switch_turn_on_resumes(coordinator_paused) -> None:
 
 def test_schedule_switch_device_info(coordinator) -> None:
     entity = QuiltScheduleSwitch(coordinator, "loc-001")
-    assert (DOMAIN, "loc_loc-001") in entity.device_info["identifiers"]
+    assert (DOMAIN, "loc_loc-001") in entity.device_info.identifiers
 
 
 def test_schedule_switch_unavailable_when_location_removed(coordinator) -> None:
