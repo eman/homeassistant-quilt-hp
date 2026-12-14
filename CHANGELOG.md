@@ -6,6 +6,10 @@
 - Use attribute assignments for device information to eliminate Home Assistant
   deprecation warnings and support the DeviceInfo dataclass API required in
   Home Assistant 2027.12.
+- When the live connection to Quilt dies, restarts now back off from 30
+  seconds up to 10 minutes instead of retrying every 30 seconds forever. If the
+  cause is a revoked or expired login, the integration asks you to
+  re-authenticate rather than retrying a login that cannot succeed.
 
 ### Changed
 - **Requires Home Assistant 2026.12.0 or newer.**

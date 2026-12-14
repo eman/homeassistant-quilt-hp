@@ -351,16 +351,17 @@ async def test_full_refresh_inflight_guard(hass: HomeAssistant, mock_client) -> 
 async def test_restart_stream_with_backoff_restarts(
     hass: HomeAssistant, mock_client
 ) -> None:
-    _client, stream = mock_client
+    """A restart fetches a fresh snapshot, then replaces the dead stream."""
+    client, stream = mock_client
     coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
     await coordinator.async_setup()
     stream.start.reset_mock()
+    client.get_snapshot.reset_mock()
 
-    with patch(
-        "custom_components.quilt_hp.coordinator._STREAM_RESTART_INITIAL_DELAY_S", 0
-    ):
+    with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", AsyncMock()):
         await coordinator._restart_stream_with_backoff()
 
+    client.get_snapshot.assert_awaited_once()
     stream.stop.assert_awaited_once()
     stream.start.assert_awaited_once()
 
@@ -368,18 +369,76 @@ async def test_restart_stream_with_backoff_restarts(
 async def test_restart_stream_auth_failure_starts_reauth(
     hass: HomeAssistant, mock_client
 ) -> None:
-    client, _stream = mock_client
+    """A rejected refresh token starts reauth and never reconnects the stream."""
+    client, stream = mock_client
     entry = make_entry_mock()
     coordinator = QuiltCoordinator(hass, entry, "user@example.com")
     await coordinator.async_setup()
+    stream.start.reset_mock()
 
-    client.stream.side_effect = QuiltAuthError("token rejected")
-    with patch(
-        "custom_components.quilt_hp.coordinator._STREAM_RESTART_INITIAL_DELAY_S", 0
-    ):
+    client.get_snapshot.side_effect = QuiltAuthError("token rejected")
+    client.login.side_effect = QuiltAuthError("refresh token revoked")
+    with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", AsyncMock()):
         await coordinator._restart_stream_with_backoff()
 
     entry.async_start_reauth.assert_called_once_with(hass)
+    stream.start.assert_not_awaited()
+
+
+async def test_restart_stream_transient_failure_backs_off(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A non-auth failure retries with a doubling delay, then reconnects."""
+    client, stream = mock_client
+    entry = make_entry_mock()
+    coordinator = QuiltCoordinator(hass, entry, "user@example.com")
+    await coordinator.async_setup()
+    stream.start.reset_mock()
+
+    snapshot = client.get_snapshot.return_value
+    client.get_snapshot.side_effect = [QuiltError("unavailable"), snapshot]
+    sleep = AsyncMock()
+    with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", sleep):
+        await coordinator._restart_stream_with_backoff()
+
+    assert [c.args[0] for c in sleep.await_args_list] == [30.0, 60.0]
+    stream.start.assert_awaited_once()
+    entry.async_start_reauth.assert_not_called()
+
+
+async def test_restart_backoff_escalates_across_deaths_until_connected(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """start() returning is not proof of health: only on_connected resets the delay.
+
+    A stream that dies again right after each restart must not retry every
+    30 s forever.
+    """
+    _client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+    on_connected = get_stream_callback(stream, "on_connected")
+
+    sleep = AsyncMock()
+    with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", sleep):
+        for _ in range(6):
+            await coordinator._restart_stream_with_backoff()
+
+    assert [c.args[0] for c in sleep.await_args_list] == [
+        30.0,
+        60.0,
+        120.0,
+        240.0,
+        480.0,
+        600.0,
+    ]
+
+    with patch("custom_components.quilt_hp.coordinator.async_delete_issue"):
+        on_connected()
+    sleep.reset_mock()
+    with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", sleep):
+        await coordinator._restart_stream_with_backoff()
+    sleep.assert_awaited_once_with(30.0)
 
 
 # ── Auth retry ────────────────────────────────────────────────────────────────

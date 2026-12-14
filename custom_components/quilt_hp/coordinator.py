@@ -108,6 +108,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self._stream_death_count: int = 0
         self._stream_connected_once: bool = False
         self._stream_restart_task: asyncio.Task[None] | None = None
+        self._stream_restart_delay: float = _STREAM_RESTART_INITIAL_DELAY_S
         self._was_available: bool = True  # Track connection state for logging
         self._full_refresh_inflight: bool = False
         self._full_refresh_queued: bool = False
@@ -496,29 +497,60 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         )
 
     async def _restart_stream_with_backoff(self) -> None:
-        """Retry restarting the stream until it succeeds or auth fails."""
-        delay = _STREAM_RESTART_INITIAL_DELAY_S
+        """Restart the dead stream, backing off across consecutive deaths.
+
+        ``NotifierStream.start()`` only spawns the listener task, so its
+        returning says nothing about the stream's health. The delay therefore
+        lives on the coordinator: every attempt doubles it, and only
+        ``_on_stream_connected`` (the stream actually came up) resets it. A
+        stream that keeps dying right after restart escalates toward
+        ``_STREAM_RESTART_MAX_DELAY_S`` instead of retrying every 30 s.
+
+        With ``max_reconnects=-1`` the stream dies for good only when a token
+        refresh failed, which may be a revoked refresh token or a transient
+        outage. A snapshot fetch through ``_with_auth_retry`` tells the two
+        apart before reconnecting: an auth failure starts reauth and stops
+        retrying, anything else retries later. The fresh snapshot also gives
+        the new stream current topics.
+        """
         while True:
+            delay = self._stream_restart_delay
+            self._stream_restart_delay = min(delay * 2, _STREAM_RESTART_MAX_DELAY_S)
             await asyncio.sleep(delay)
             try:
-                if self._stream is not None:
-                    with contextlib.suppress(Exception):
-                        await self._stream.stop()
-                    self._stream = None
-                await self._start_stream(self.data)
-            except QuiltAuthError as err:
-                _LOGGER.error("Quilt stream restart failed authentication: %s", err)
+                snapshot = await self._with_auth_retry(
+                    lambda: self._client.get_snapshot(system_id=self._system_id)
+                )
+            except ConfigEntryAuthFailed:
+                _LOGGER.error("Quilt stream not restarted: authentication failed")
                 if self.config_entry is not None:
                     self.config_entry.async_start_reauth(self.hass)
                 return
             except Exception as err:
                 _LOGGER.debug(
-                    "Quilt stream restart failed (%s); retrying in %.0fs", err, delay
+                    "Quilt stream restart failed (%s); retrying in %.0fs",
+                    err,
+                    self._stream_restart_delay,
                 )
-                delay = min(delay * 2, _STREAM_RESTART_MAX_DELAY_S)
-            else:
-                _LOGGER.info("Quilt stream restarted")
-                return
+                continue
+
+            self._last_full_fetch = dt_util.utcnow()
+            self.async_set_updated_data(snapshot)
+            if self._stream is not None:
+                with contextlib.suppress(Exception):
+                    await self._stream.stop()
+                self._stream = None
+            try:
+                await self._start_stream(snapshot)
+            except Exception as err:
+                _LOGGER.debug(
+                    "Quilt stream restart failed (%s); retrying in %.0fs",
+                    err,
+                    self._stream_restart_delay,
+                )
+                continue
+            _LOGGER.info("Quilt stream restart started")
+            return
 
     def _on_stream_connected(self) -> None:
         """Handle the stream (re)connecting.
@@ -535,6 +567,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         if self._stream_death_count > 0:
             _LOGGER.info("Quilt stream connection restored")
         self._stream_death_count = 0
+        self._stream_restart_delay = _STREAM_RESTART_INITIAL_DELAY_S
         async_delete_issue(self.hass, DOMAIN, _ISSUE_STREAM_DEGRADED)
         if is_reconnect and self.config_entry is not None:
             self.config_entry.async_create_background_task(
