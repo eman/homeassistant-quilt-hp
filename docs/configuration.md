@@ -20,10 +20,14 @@ After setup, select **Configure** on the integration card:
 
 | Option | Default | Range | Description |
 |---|---|---|---|
-| **Polling interval** | 5 min | 1–60 min | How often to poll when the real-time stream is unavailable |
+| **Polling interval** | 5 min | 1–60 min | How often to fetch a full update from Quilt's cloud |
 
-State changes normally arrive instantly over Quilt's streaming connection. The polling
-interval is only used as a fallback while the stream is down.
+Device state changes normally arrive instantly over Quilt's streaming connection. The
+polling interval still matters while the stream is healthy: homes and comfort settings
+aren't streamed, so the integration fetches a full update whenever the last one is older
+than this interval. Changes made in the Quilt app to schedules or comfort profiles can
+therefore take up to one interval to appear. While the stream is down, the interval is
+also how often the integration polls for device state.
 
 ## Reconfiguration
 

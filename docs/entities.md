@@ -16,6 +16,7 @@ page.
 |---|---|---|
 | Climate | `climate` | Enabled |
 | Space temperature | `sensor` | Enabled |
+| Energy today | `sensor` | Enabled |
 | Active comfort setting | `sensor` | Enabled (diagnostic) |
 
 The climate entity supports the following HVAC modes: **Off**, **Cool**, **Heat**,
@@ -30,6 +31,10 @@ currently applying to the room (**Active**, **Sleep**, **Away**, **Standby**, or
 **Custom**); the profile's configured name is available as its `comfort_setting_name`
 attribute. It is read-only — comfort profiles are managed by Quilt's schedule, not
 selected from Home Assistant.
+
+**Energy today** is the room's energy use so far today, in kWh, from Quilt's cloud. It
+refreshes about every 30 minutes, resets at midnight, and stays available while the
+indoor unit is offline. It can be added to Home Assistant's Energy dashboard.
 
 ## Per Indoor Unit (IDU)
 
@@ -53,6 +58,7 @@ the speed) plus explicit **Quiet / Low / Medium / High / Blast** speeds. Quilt's
 | Presence level | `sensor` | Disabled |
 | HVAC capacity | `sensor` | Disabled |
 | HVAC power | `sensor` | Disabled |
+| Module power | `sensor` | Disabled |
 | Coefficient of performance | `sensor` | Disabled |
 | Outdoor unit share | `sensor` | Disabled |
 | Calibrated temperature | `sensor` | Disabled |
@@ -166,3 +172,16 @@ interchangeable:
 - **Illuminance** is reported in whole lux.
 - **Display** is on whenever the screen is awake (glance, active or in use).
 
+## Per wireless sensor
+
+Quilt's wireless sensors appear as their own devices, linked to the unit they're
+paired with: a **Remote Sensor** paired to an indoor unit, or a **Zone Sensor**
+paired to a Dial (named after the Dial when it has a name). Both create the same
+entities:
+
+| Entity | Platform | Default |
+|---|---|---|
+| Temperature | `sensor` | Enabled |
+| Humidity | `sensor` | Enabled |
+| Battery | `sensor` | Enabled (diagnostic) |
+| Signal strength | `sensor` | Disabled |
