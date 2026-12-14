@@ -1,5 +1,40 @@
 # Contributing
 
+## Development setup
+
+```bash
+git clone https://github.com/eman/homeassistant-quilt-hp
+cd homeassistant-quilt-hp
+pip install -r requirements-dev.txt
+```
+
+## Tests and checks
+
+```bash
+pytest                                   # tests
+ruff check . && ruff format --check .    # lint and format
+mypy custom_components/quilt_hp          # type check
+basedpyright custom_components/quilt_hp  # type check
+```
+
+## Local Home Assistant instance
+
+`docker-compose.yml` runs a real Home Assistant instance with the integration loaded:
+
+```bash
+docker compose up -d       # start
+docker compose restart     # pick up integration changes
+docker compose down        # stop
+```
+
+Home Assistant is available at **http://localhost:8124**.
+
+## Documentation
+
+`README.md` covers what the integration does, installation, setup and where to get help.
+Reference material lives in `docs/`: configuration, entities, automations and
+troubleshooting. When you add or change an entity, update `docs/entities.md`.
+
 ## Versioning
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html):
