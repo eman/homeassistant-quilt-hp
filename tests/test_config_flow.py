@@ -540,6 +540,120 @@ async def test_async_remove_noop_without_login(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
 
+# ── Orphaned token cleanup ────────────────────────────────────────────────────
+
+
+async def _seed_tokens(hass: HomeAssistant, *emails: str) -> None:
+    from quilt_hp.tokens import CachedTokens
+
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    for email in emails:
+        await get_token_store(hass).save(
+            email, CachedTokens(id_token="id", refresh_token="ref", expires_at=1)
+        )
+
+
+async def _has_tokens(hass: HomeAssistant, email: str) -> bool:
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    return (await get_token_store(hass).load(email)) is not None
+
+
+async def _login_to_home_picker(hass: HomeAssistant, client) -> str:
+    """Run a user flow through login to the home picker; return the flow id."""
+    client.list_systems = AsyncMock(
+        return_value=[
+            _make_system("sys-001", "Primary Home"),
+            _make_system("sys-002", "Vacation Home"),
+        ]
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_EMAIL: "user@example.com"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"otp": "123456"}
+    )
+    assert result["step_id"] == "home"
+    return result["flow_id"]
+
+
+async def test_abandoned_flow_after_login_deletes_tokens(
+    hass: HomeAssistant, mock_quilt_client
+) -> None:
+    """Login saved tokens; abandoning at the home picker must not orphan them."""
+    flow_id = await _login_to_home_picker(hass, mock_quilt_client)
+    await _seed_tokens(hass, "user@example.com")
+
+    hass.config_entries.flow.async_abort(flow_id)
+    await hass.async_block_till_done()
+
+    assert not await _has_tokens(hass, "user@example.com")
+
+
+async def test_abandoned_flow_keeps_tokens_of_configured_account(
+    hass: HomeAssistant, mock_quilt_client, existing_entry
+) -> None:
+    """Abandoning a second-home flow must keep the account's existing tokens."""
+    flow_id = await _login_to_home_picker(hass, mock_quilt_client)
+    await _seed_tokens(hass, "user@example.com")
+
+    hass.config_entries.flow.async_abort(flow_id)
+    await hass.async_block_till_done()
+
+    assert await _has_tokens(hass, "user@example.com")
+
+
+async def test_created_entry_keeps_its_tokens(
+    hass: HomeAssistant, mock_quilt_client
+) -> None:
+    """The entry is added before flow cleanup, so its tokens must survive."""
+    flow_id = await _login_to_home_picker(hass, mock_quilt_client)
+    await _seed_tokens(hass, "user@example.com")
+
+    with patch(
+        "custom_components.quilt_hp.async_setup_entry",
+        new=AsyncMock(return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, user_input={"home_name": "Primary Home"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert await _has_tokens(hass, "user@example.com")
+
+
+async def test_reconfigure_changed_email_deletes_old_tokens(
+    hass: HomeAssistant, mock_quilt_client, existing_entry
+) -> None:
+    """Moving the entry to a new email must drop the old email's tokens."""
+    mock_quilt_client.list_systems = AsyncMock(
+        return_value=[_make_system("sys-001", "My Home")]
+    )
+    await _seed_tokens(hass, "user@example.com", "new@example.com")
+
+    result = await existing_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_EMAIL: "new@example.com"}
+    )
+    with patch(
+        "custom_components.quilt_hp.async_setup_entry",
+        new=AsyncMock(return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={"otp": "123456"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reconfigure_successful"
+    assert not await _has_tokens(hass, "user@example.com")
+    assert await _has_tokens(hass, "new@example.com")
+
+
 # ── Options flow ──────────────────────────────────────────────────────────────
 
 

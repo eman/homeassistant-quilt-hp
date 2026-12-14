@@ -469,6 +469,6 @@ def mock_client():
         patch(
             "custom_components.quilt_hp.coordinator.QuiltClient", return_value=client
         ),
-        patch("custom_components.quilt_hp.coordinator.HATokenStore"),
+        patch("custom_components.quilt_hp.coordinator.get_token_store"),
     ):
         yield client, stream

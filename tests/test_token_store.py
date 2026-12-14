@@ -237,3 +237,38 @@ async def test_delete_non_dict_store_clears_instead_of_raising(hass) -> None:
 
     mock_save.assert_not_awaited()
     mock_remove.assert_awaited_once()
+
+
+async def test_get_token_store_is_shared(hass) -> None:
+    """Every caller must get the same store, so they share one write lock."""
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    assert get_token_store(hass) is get_token_store(hass)
+
+
+async def test_concurrent_saves_from_separate_callers_keep_both_accounts(
+    hass,
+) -> None:
+    """Two accounts refreshing at once must not drop each other's tokens.
+
+    Separate store instances each loaded ``{}`` and saved only their own
+    email, so the second save erased the first account's refresh token.
+    """
+    import asyncio
+
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    await asyncio.gather(
+        get_token_store(hass).save(
+            "a@example.com",
+            CachedTokens(id_token="ida", refresh_token="refa", expires_at=1),
+        ),
+        get_token_store(hass).save(
+            "b@example.com",
+            CachedTokens(id_token="idb", refresh_token="refb", expires_at=2),
+        ),
+    )
+
+    store = get_token_store(hass)
+    assert (await store.load("a@example.com")) is not None
+    assert (await store.load("b@example.com")) is not None

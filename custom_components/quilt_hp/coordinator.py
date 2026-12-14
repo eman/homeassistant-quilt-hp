@@ -40,7 +40,7 @@ from .const import (
     ENERGY_UPDATE_INTERVAL_MINUTES,
 )
 from .registry import async_remove_deleted
-from .token_store import HATokenStore
+from .token_store import get_token_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             name=DOMAIN,
             update_interval=timedelta(minutes=self._poll_minutes),
         )
-        token_store = HATokenStore(hass)
+        token_store = get_token_store(hass)
         self._client: QuiltClient = QuiltClient(email, token_store=token_store)
         self._system_id: str | None = system_id  # None → library picks default
         self._stream: NotifierStream | None = None

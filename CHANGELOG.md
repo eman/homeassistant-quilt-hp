@@ -10,6 +10,13 @@
   seconds up to 10 minutes instead of retrying every 30 seconds forever. If the
   cause is a revoked or expired login, the integration asks you to
   re-authenticate rather than retrying a login that cannot succeed.
+- Two Quilt accounts refreshing their logins at the same time no longer erase
+  each other's saved login, which forced an emailed code on the next sign-in.
+- Saved logins are now deleted when no config entry uses them: after
+  abandoning setup partway through, or after reconfiguring an entry to a
+  different email address.
+- The email address is no longer written to the log when a saved login is
+  unreadable.
 
 ### Changed
 - **Requires Home Assistant 2026.12.0 or newer.**
