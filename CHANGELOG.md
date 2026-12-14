@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+- Update device information tests to read dataclass attributes and check unset
+  fields against `Undefined`, avoiding deprecated dictionary access errors.
+- Use attribute assignments for device information to eliminate Home Assistant
+  deprecation warnings and support the DeviceInfo dataclass API required in
+  Home Assistant 2027.12.
+
 ### Changed
+- **Requires Home Assistant 2026.12.0 or newer.**
 - Installation docs now cover the **Home Assistant Marketplace** (Settings →
   Marketplace), which replaces HACS on Home Assistant 2026.11, including a
   Marketplace badge and a one-click setup link.

@@ -88,7 +88,7 @@ def test_unique_id(coordinator) -> None:
 
 
 def test_device_info(coordinator) -> None:
-    assert (DOMAIN, "i_idu-001") in _entity(coordinator).device_info["identifiers"]
+    assert (DOMAIN, "i_idu-001") in _entity(coordinator).device_info.identifiers
 
 
 def test_unavailable_when_offline(hass) -> None:

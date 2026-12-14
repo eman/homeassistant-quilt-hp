@@ -7,6 +7,7 @@ import math
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from homeassistant.helpers.typing import Undefined
 import pytest
 from quilt_hp.models.enums import ComfortSettingType, HVACState
 
@@ -346,13 +347,13 @@ def test_odu_sensor_links_to_idu(hass, coordinator) -> None:
     idu_device_id = register_device(hass, coordinator.config_entry, "i_idu-001")
     desc = next(d for d in ODU_SENSOR_DESCRIPTIONS if d.key == "ambient_temperature")
     entity = QuiltODUSensor(coordinator, "odu-001", "idu-001", desc)
-    assert entity.device_info["via_device_id"] == idu_device_id
+    assert entity.device_info.via_device_id == idu_device_id
 
 
 def test_odu_sensor_no_link_when_idu_unregistered(hass, coordinator) -> None:
     desc = next(d for d in ODU_SENSOR_DESCRIPTIONS if d.key == "ambient_temperature")
     entity = QuiltODUSensor(coordinator, "odu-001", "idu-001", desc)
-    assert "via_device_id" not in entity.device_info
+    assert entity.device_info.via_device_id is Undefined
 
 
 def test_remote_sensor_links_to_idu(hass) -> None:
@@ -362,7 +363,7 @@ def test_remote_sensor_links_to_idu(hass) -> None:
     idu_device_id = register_device(hass, coordinator.config_entry, "i_idu-001")
     desc = next(d for d in REMOTE_SENSOR_DESCRIPTIONS if d.key == "temperature")
     entity = QuiltRemoteSensor(coordinator, "rs-001", desc)
-    assert entity.device_info["via_device_id"] == idu_device_id
+    assert entity.device_info.via_device_id == idu_device_id
 
 
 def test_ctrl_remote_sensor_links_to_controller(hass) -> None:
@@ -378,7 +379,7 @@ def test_ctrl_remote_sensor_links_to_controller(hass) -> None:
         d for d in CONTROLLER_REMOTE_SENSOR_DESCRIPTIONS if d.key == "temperature"
     )
     entity = QuiltControllerRemoteSensor(coordinator, "crs-001", desc)
-    assert entity.device_info["via_device_id"] == ctrl_device_id
+    assert entity.device_info.via_device_id == ctrl_device_id
 
 
 def test_energy_sensor_returns_none_before_first_fetch(coordinator) -> None:

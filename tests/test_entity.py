@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
+from homeassistant.helpers.typing import Undefined
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.quilt_hp.entity import (
@@ -97,13 +98,13 @@ async def test_idu_device_info_with_name(hass) -> None:
 
     info = idu_device_info(idu, space)
 
-    assert info["name"] == "Master Bedroom IDU"
-    assert info["manufacturer"] == "Quilt"
-    assert info["model"] == "Indoor Unit"
-    assert info["serial_number"] == "QS1-IDU0001"
-    assert info["sw_version"] == "43"
-    assert info["suggested_area"] == "Master Bedroom"
-    assert ("quilt_hp", f"i_{idu.id}") in info["identifiers"]
+    assert info.name == "Master Bedroom IDU"
+    assert info.manufacturer == "Quilt"
+    assert info.model == "Indoor Unit"
+    assert info.serial_number == "QS1-IDU0001"
+    assert info.sw_version == "43"
+    assert info.suggested_area == "Master Bedroom"
+    assert ("quilt_hp", f"i_{idu.id}") in info.identifiers
 
 
 async def test_idu_device_info_prefers_unit_serial(hass) -> None:
@@ -111,16 +112,16 @@ async def test_idu_device_info_prefers_unit_serial(hass) -> None:
     idu = make_idu(serial_number="QS1-IDU0001")
     idu.unit_serial_number = "QN1-IDU0001"
     info = idu_device_info(idu, make_space())
-    assert info["serial_number"] == "QN1-IDU0001"
+    assert info.serial_number == "QN1-IDU0001"
 
 
 async def test_idu_device_info_omits_missing_hardware(hass) -> None:
     """Serial/firmware are omitted when the hardware map had no data."""
     idu = make_idu(serial_number=None, firmware_version=None, model_sku="N/A")
     info = idu_device_info(idu, make_space())
-    assert "serial_number" not in info
-    assert "sw_version" not in info
-    assert info["model"] == "Indoor Unit"
+    assert info.serial_number is Undefined
+    assert info.sw_version is Undefined
+    assert info.model == "Indoor Unit"
 
 
 async def test_idu_device_info_without_name(hass) -> None:
@@ -131,8 +132,8 @@ async def test_idu_device_info_without_name(hass) -> None:
 
     info = idu_device_info(idu, space)
 
-    assert info["name"] == "Living Room Indoor Unit"
-    assert info["suggested_area"] == "Living Room"
+    assert info.name == "Living Room Indoor Unit"
+    assert info.suggested_area == "Living Room"
 
 
 async def test_idu_device_info_no_space(hass) -> None:
@@ -142,8 +143,8 @@ async def test_idu_device_info_no_space(hass) -> None:
 
     info = idu_device_info(idu, None)
 
-    assert info["name"].startswith("Indoor Unit")
-    assert "suggested_area" not in info
+    assert info.name.startswith("Indoor Unit")
+    assert info.suggested_area is Undefined
 
 
 async def test_idu_device_info_prefers_room_over_serial_default(hass) -> None:
@@ -154,7 +155,7 @@ async def test_idu_device_info_prefers_room_over_serial_default(hass) -> None:
 
     info = idu_device_info(idu, space)
 
-    assert info["name"] == "Family Room Indoor Unit"
+    assert info.name == "Family Room Indoor Unit"
 
 
 async def test_idu_device_info_detects_unit_serial_default(hass) -> None:
@@ -165,7 +166,7 @@ async def test_idu_device_info_detects_unit_serial_default(hass) -> None:
 
     info = idu_device_info(idu, make_space(name="Family Room"))
 
-    assert info["name"] == "Family Room Indoor Unit"
+    assert info.name == "Family Room Indoor Unit"
 
 
 async def test_idu_device_info_keeps_serial_default_without_space(hass) -> None:
@@ -175,7 +176,7 @@ async def test_idu_device_info_keeps_serial_default_without_space(hass) -> None:
 
     info = idu_device_info(idu, None)
 
-    assert info["name"] == "Indoor Unit QS1-ABC123"
+    assert info.name == "Indoor Unit QS1-ABC123"
 
 
 async def test_odu_device_info(hass) -> None:
@@ -187,12 +188,12 @@ async def test_odu_device_info(hass) -> None:
 
     info = odu_device_info(odu, "parent-device-id")
 
-    assert info["manufacturer"] == "Quilt"
-    assert "QHP-36K" in info["model"]
-    assert info["serial_number"] == "SN123456"
-    assert info["sw_version"] == "1.2.3"
-    assert ("quilt_hp", f"u_{odu.id}") in info["identifiers"]
-    assert info["via_device_id"] == "parent-device-id"
+    assert info.manufacturer == "Quilt"
+    assert "QHP-36K" in info.model
+    assert info.serial_number == "SN123456"
+    assert info.sw_version == "1.2.3"
+    assert ("quilt_hp", f"u_{odu.id}") in info.identifiers
+    assert info.via_device_id == "parent-device-id"
 
 
 async def test_odu_device_info_no_idu(hass) -> None:
@@ -201,7 +202,7 @@ async def test_odu_device_info_no_idu(hass) -> None:
 
     info = odu_device_info(odu, None)
 
-    assert "via_device_id" not in info
+    assert info.via_device_id is Undefined
 
 
 async def test_controller_device_info(hass) -> None:
@@ -214,13 +215,13 @@ async def test_controller_device_info(hass) -> None:
 
     info = controller_device_info(ctrl, "parent-device-id")
 
-    assert info["name"] == "Kitchen Dial"
-    assert info["manufacturer"] == "Quilt"
-    assert info["model"] == "DIAL-V2"
-    assert info["serial_number"] == "CTRL-123"
-    assert info["sw_version"] == "2.0.1"
-    assert ("quilt_hp", f"c_{ctrl.id}") in info["identifiers"]
-    assert info["via_device_id"] == "parent-device-id"
+    assert info.name == "Kitchen Dial"
+    assert info.manufacturer == "Quilt"
+    assert info.model == "DIAL-V2"
+    assert info.serial_number == "CTRL-123"
+    assert info.sw_version == "2.0.1"
+    assert ("quilt_hp", f"c_{ctrl.id}") in info.identifiers
+    assert info.via_device_id == "parent-device-id"
 
 
 async def test_controller_device_info_no_idu(hass) -> None:
@@ -229,7 +230,7 @@ async def test_controller_device_info_no_idu(hass) -> None:
 
     info = controller_device_info(ctrl, None)
 
-    assert "via_device_id" not in info
+    assert info.via_device_id is Undefined
 
 
 async def test_controller_device_info_prefers_room_over_serial_default(hass) -> None:
@@ -241,7 +242,7 @@ async def test_controller_device_info_prefers_room_over_serial_default(hass) -> 
 
     info = controller_device_info(ctrl, None, space)
 
-    assert info["name"] == "Guest Bedroom Dial"
+    assert info.name == "Guest Bedroom Dial"
 
 
 async def test_remote_sensor_device_info(hass) -> None:
@@ -250,10 +251,10 @@ async def test_remote_sensor_device_info(hass) -> None:
 
     info = remote_sensor_device_info(rs, "parent-device-id")
 
-    assert info["manufacturer"] == "Quilt"
-    assert info["model"] == "Remote Sensor"
-    assert ("quilt_hp", f"rs_{rs.id}") in info["identifiers"]
-    assert info["via_device_id"] == "parent-device-id"
+    assert info.manufacturer == "Quilt"
+    assert info.model == "Remote Sensor"
+    assert ("quilt_hp", f"rs_{rs.id}") in info.identifiers
+    assert info.via_device_id == "parent-device-id"
 
 
 async def test_controller_remote_sensor_device_info(hass) -> None:
@@ -263,10 +264,10 @@ async def test_controller_remote_sensor_device_info(hass) -> None:
 
     info = ctrl_remote_sensor_device_info(crs, ctrl, "parent-device-id")
 
-    assert info["manufacturer"] == "Quilt"
-    assert "Zone Sensor" in info["model"]
-    assert ("quilt_hp", f"crs_{crs.id}") in info["identifiers"]
-    assert info["via_device_id"] == "parent-device-id"
+    assert info.manufacturer == "Quilt"
+    assert "Zone Sensor" in info.model
+    assert ("quilt_hp", f"crs_{crs.id}") in info.identifiers
+    assert info.via_device_id == "parent-device-id"
 
 
 async def test_controller_remote_sensor_device_info_with_name(hass) -> None:
@@ -277,7 +278,7 @@ async def test_controller_remote_sensor_device_info_with_name(hass) -> None:
 
     info = ctrl_remote_sensor_device_info(crs, ctrl)
 
-    assert "Kitchen Dial" in info["name"]
+    assert "Kitchen Dial" in info.name
 
 
 async def test_location_device_info(hass) -> None:
@@ -286,10 +287,10 @@ async def test_location_device_info(hass) -> None:
 
     info = location_device_info(loc)
 
-    assert info["name"] == "My Home"
-    assert info["manufacturer"] == "Quilt"
-    assert "System" in info["model"]
-    assert ("quilt_hp", f"loc_{loc.id}") in info["identifiers"]
+    assert info.name == "My Home"
+    assert info.manufacturer == "Quilt"
+    assert "System" in info.model
+    assert ("quilt_hp", f"loc_{loc.id}") in info.identifiers
 
 
 # ── QuiltIDUEntity / QuiltControllerEntity ────────────────────────────────────
@@ -314,7 +315,7 @@ async def test_idu_entity_unavailable_when_offline(hass) -> None:
 async def test_idu_entity_device_info(hass) -> None:
     coordinator = make_mock_coordinator(hass, make_snapshot())
     entity = QuiltIDUEntity(coordinator, "idu-001")
-    assert ("quilt_hp", "i_idu-001") in entity.device_info["identifiers"]
+    assert ("quilt_hp", "i_idu-001") in entity.device_info.identifiers
 
 
 async def test_controller_entity_availability(hass) -> None:
@@ -350,8 +351,8 @@ async def test_controller_entity_device_info(hass) -> None:
     idu_device_id = register_device(hass, coordinator.config_entry, "i_idu-001")
     entity = QuiltControllerEntity(coordinator, "ctrl-001")
     info = entity.device_info
-    assert ("quilt_hp", "c_ctrl-001") in info["identifiers"]
-    assert info["via_device_id"] == idu_device_id
+    assert ("quilt_hp", "c_ctrl-001") in info.identifiers
+    assert info.via_device_id == idu_device_id
 
 
 async def test_controller_entity_device_info_unregistered_idu(hass) -> None:
@@ -363,7 +364,7 @@ async def test_controller_entity_device_info_unregistered_idu(hass) -> None:
     ctrl = make_controller()
     coordinator = make_mock_coordinator(hass, make_snapshot(controllers=[ctrl]))
     entity = QuiltControllerEntity(coordinator, "ctrl-001")
-    assert "via_device_id" not in entity.device_info
+    assert entity.device_info.via_device_id is Undefined
 
 
 # ── async_via_device_id ───────────────────────────────────────────────────────

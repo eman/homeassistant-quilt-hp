@@ -135,7 +135,7 @@ def test_louver_angle_unique_id(coordinator_fixed) -> None:
 
 def test_device_info(coordinator_fixed) -> None:
     entity = QuiltLouverAngleSelect(coordinator_fixed, "idu-001")
-    assert (DOMAIN, "i_idu-001") in entity.device_info["identifiers"]
+    assert (DOMAIN, "i_idu-001") in entity.device_info.identifiers
 
 
 def test_unavailable_when_offline(hass) -> None:
