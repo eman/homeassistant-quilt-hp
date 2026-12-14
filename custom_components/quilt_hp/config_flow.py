@@ -29,7 +29,12 @@ from .const import (
     COORDINATOR_UPDATE_INTERVAL_MINUTES,
     DOMAIN,
 )
-from .token_store import async_delete_unused_tokens, get_token_store
+from .token_store import (
+    async_delete_unused_tokens,
+    get_token_store,
+    hold_tokens,
+    release_tokens,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,7 +112,7 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         should show the OTP form.  *error_key* is non-``None`` on failure.
         """
         token_store = get_token_store(self.hass)
-        self._token_emails.add(self._email)
+        self._claim_tokens(self._email)
         self._client = QuiltClient(self._email, token_store=token_store)
         _ = await self._client.__aenter__()
 
@@ -258,7 +263,7 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="already_configured")
 
         await self._cleanup_login()
-        self._token_emails.add(entry.data[CONF_EMAIL])
+        self._claim_tokens(entry.data[CONF_EMAIL])
         return self.async_update_reload_and_abort(
             entry,
             unique_id=unique_id,
@@ -443,8 +448,17 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Close the login, then drop tokens no config entry owns."""
         # Close first: a cancelled login must not save tokens after deletion.
         await self._cleanup_login()
-        for email in self._token_emails:
+        emails, self._token_emails = self._token_emails, set()
+        for email in emails:
+            release_tokens(self.hass, email)
+        for email in emails:
             await async_delete_unused_tokens(self.hass, email)
+
+    def _claim_tokens(self, email: str) -> None:
+        """Record *email* for cleanup and hold its tokens until then."""
+        if email not in self._token_emails:
+            self._token_emails.add(email)
+            hold_tokens(self.hass, email)
 
 
 class QuiltOptionsFlow(config_entries.OptionsFlow):

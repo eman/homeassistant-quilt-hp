@@ -406,18 +406,17 @@ async def test_restart_stream_transient_failure_backs_off(
     entry.async_start_reauth.assert_not_called()
 
 
-async def test_restart_backoff_escalates_across_deaths_until_connected(
+async def test_restart_backoff_escalates_across_deaths(
     hass: HomeAssistant, mock_client
 ) -> None:
-    """start() returning is not proof of health: only on_connected resets the delay.
+    """start() returning is not proof of health: repeated restarts escalate.
 
     A stream that dies again right after each restart must not retry every
     30 s forever.
     """
-    _client, stream = mock_client
+    _client, _stream = mock_client
     coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
     await coordinator.async_setup()
-    on_connected = get_stream_callback(stream, "on_connected")
 
     sleep = AsyncMock()
     with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", sleep):
@@ -433,12 +432,52 @@ async def test_restart_backoff_escalates_across_deaths_until_connected(
         600.0,
     ]
 
-    with patch("custom_components.quilt_hp.coordinator.async_delete_issue"):
+
+def _die_after(coordinator, stream, *, uptime_s: float) -> None:
+    """Fire on_connected, then on_error *uptime_s* later."""
+    on_connected = get_stream_callback(stream, "on_connected")
+    on_error = get_stream_callback(stream, "on_error")
+    with (
+        patch("custom_components.quilt_hp.coordinator.async_create_issue"),
+        patch("custom_components.quilt_hp.coordinator.async_delete_issue"),
+        patch(
+            "custom_components.quilt_hp.coordinator.time.monotonic",
+            side_effect=[1000.0, 1000.0 + uptime_s],
+        ),
+    ):
         on_connected()
-    sleep.reset_mock()
-    with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", sleep):
-        await coordinator._restart_stream_with_backoff()
-    sleep.assert_awaited_once_with(30.0)
+        on_error(Exception("UNAUTHENTICATED"))
+
+
+async def test_restart_backoff_not_reset_by_connect_then_immediate_failure(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A stream rejected right after connecting keeps the escalated delay.
+
+    on_connected fires before the server has accepted Subscribe.
+    """
+    _client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+    coordinator._stream_restart_delay = 240.0
+
+    _die_after(coordinator, stream, uptime_s=1.0)
+
+    assert coordinator._stream_restart_delay == 240.0
+
+
+async def test_restart_backoff_reset_after_healthy_connection(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A stream that stayed up before dying starts over at the initial delay."""
+    _client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+    coordinator._stream_restart_delay = 240.0
+
+    _die_after(coordinator, stream, uptime_s=30.0)
+
+    assert coordinator._stream_restart_delay == 30.0
 
 
 # ── Auth retry ────────────────────────────────────────────────────────────────

@@ -607,6 +607,26 @@ async def test_abandoned_flow_keeps_tokens_of_configured_account(
     assert await _has_tokens(hass, "user@example.com")
 
 
+async def test_abandoned_flow_keeps_tokens_held_by_another_flow(
+    hass: HomeAssistant, mock_quilt_client
+) -> None:
+    """Abandoning one of two flows for an account keeps its shared tokens.
+
+    Once both are abandoned, nothing needs them and they are deleted.
+    """
+    first = await _login_to_home_picker(hass, mock_quilt_client)
+    second = await _login_to_home_picker(hass, mock_quilt_client)
+    await _seed_tokens(hass, "user@example.com")
+
+    hass.config_entries.flow.async_abort(first)
+    await hass.async_block_till_done()
+    assert await _has_tokens(hass, "user@example.com")
+
+    hass.config_entries.flow.async_abort(second)
+    await hass.async_block_till_done()
+    assert not await _has_tokens(hass, "user@example.com")
+
+
 async def test_created_entry_keeps_its_tokens(
     hass: HomeAssistant, mock_quilt_client
 ) -> None:

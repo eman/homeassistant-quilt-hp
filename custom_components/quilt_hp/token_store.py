@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import logging
 from typing import Any
 
@@ -19,6 +20,8 @@ _LOGGER = logging.getLogger(__name__)
 _STORE_KEY: str = "quilt_hp_tokens"
 _STORE_VERSION: int = 1
 _DATA_TOKEN_STORE: HassKey[HATokenStore] = HassKey(f"{DOMAIN}_token_store")
+# Emails whose tokens an in-progress config flow holds, with a count per flow.
+_DATA_FLOW_HOLDS: HassKey[Counter[str]] = HassKey(f"{DOMAIN}_flow_token_holds")
 
 
 class HATokenStore:
@@ -105,15 +108,43 @@ def get_token_store(hass: HomeAssistant) -> HATokenStore:
     return store
 
 
+def _flow_holds(hass: HomeAssistant) -> Counter[str]:
+    if (holds := hass.data.get(_DATA_FLOW_HOLDS)) is None:
+        holds = hass.data[_DATA_FLOW_HOLDS] = Counter()
+    return holds
+
+
+@callback
+def hold_tokens(hass: HomeAssistant, email: str) -> None:
+    """Mark *email*'s tokens as needed by an in-progress config flow.
+
+    Login saves tokens before any entry owns them, so two flows for one
+    account share them; one flow's cleanup must not delete them from under the
+    other. Pair every call with ``release_tokens``.
+    """
+    _flow_holds(hass)[email] += 1
+
+
+@callback
+def release_tokens(hass: HomeAssistant, email: str) -> None:
+    """Drop one config flow's hold on *email*'s tokens."""
+    holds = _flow_holds(hass)
+    holds[email] -= 1
+    if holds[email] <= 0:
+        del holds[email]
+
+
 async def async_delete_unused_tokens(
     hass: HomeAssistant, email: str, *, ignore_entry_id: str | None = None
 ) -> None:
-    """Delete *email*'s cached tokens unless a config entry still uses them.
+    """Delete *email*'s cached tokens unless something still needs them.
 
     Multiple homes on one account share credentials, so tokens survive until
-    the last entry for the email is gone. *ignore_entry_id* excludes an entry
-    that is being removed.
+    the last entry for the email is gone and no in-progress config flow holds
+    them. *ignore_entry_id* excludes an entry that is being removed.
     """
+    if _flow_holds(hass)[email] > 0:
+        return
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.entry_id != ignore_entry_id and entry.data.get(CONF_EMAIL) == email:
             return

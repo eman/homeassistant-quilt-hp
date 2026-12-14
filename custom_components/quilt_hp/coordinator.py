@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
@@ -49,6 +50,9 @@ _ISSUE_STREAM_DEGRADED: str = "stream_degraded"
 # Back-off bounds for restarting a permanently dead stream.
 _STREAM_RESTART_INITIAL_DELAY_S: float = 30.0
 _STREAM_RESTART_MAX_DELAY_S: float = 600.0
+# A stream must stay up this long before its restart back-off resets. Matches
+# the library's own threshold for treating a connection as healthy.
+_STREAM_HEALTHY_S: float = 30.0
 
 # Stream states in which the library's reconnect loop has exited for good.
 _STREAM_DEAD_STATES: frozenset[str] = frozenset({"stopped", "error"})
@@ -109,6 +113,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self._stream_connected_once: bool = False
         self._stream_restart_task: asyncio.Task[None] | None = None
         self._stream_restart_delay: float = _STREAM_RESTART_INITIAL_DELAY_S
+        self._stream_connected_at: float | None = None  # time.monotonic()
         self._was_available: bool = True  # Track connection state for logging
         self._full_refresh_inflight: bool = False
         self._full_refresh_queued: bool = False
@@ -465,7 +470,19 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         exited for good (e.g. a token refresh failed). Surface a repair
         issue and keep retrying a full restart with back-off — the polling
         fallback covers state in the meantime.
+
+        The restart back-off resets only if the stream had stayed up for
+        ``_STREAM_HEALTHY_S``: ``on_connected`` fires as soon as Subscribe is
+        opened, before the server has accepted it, so a stream rejected right
+        after connecting must keep escalating.
         """
+        connected_at = self._stream_connected_at
+        self._stream_connected_at = None
+        if (
+            connected_at is not None
+            and time.monotonic() - connected_at >= _STREAM_HEALTHY_S
+        ):
+            self._stream_restart_delay = _STREAM_RESTART_INITIAL_DELAY_S
         self._stream_death_count += 1
         _LOGGER.warning(
             "Quilt stream died (%s); falling back to polling and retrying", err
@@ -501,10 +518,11 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
 
         ``NotifierStream.start()`` only spawns the listener task, so its
         returning says nothing about the stream's health. The delay therefore
-        lives on the coordinator: every attempt doubles it, and only
-        ``_on_stream_connected`` (the stream actually came up) resets it. A
-        stream that keeps dying right after restart escalates toward
-        ``_STREAM_RESTART_MAX_DELAY_S`` instead of retrying every 30 s.
+        lives on the coordinator: every attempt doubles it, and only a stream
+        that stayed up for ``_STREAM_HEALTHY_S`` resets it (in
+        ``_on_stream_error``). A stream that keeps dying right after restart
+        escalates toward ``_STREAM_RESTART_MAX_DELAY_S`` instead of retrying
+        every 30 s.
 
         With ``max_reconnects=-1`` the stream dies for good only when a token
         refresh failed, which may be a revoked refresh token or a transient
@@ -567,7 +585,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         if self._stream_death_count > 0:
             _LOGGER.info("Quilt stream connection restored")
         self._stream_death_count = 0
-        self._stream_restart_delay = _STREAM_RESTART_INITIAL_DELAY_S
+        self._stream_connected_at = time.monotonic()
         async_delete_issue(self.hass, DOMAIN, _ISSUE_STREAM_DEGRADED)
         if is_reconnect and self.config_entry is not None:
             self.config_entry.async_create_background_task(
