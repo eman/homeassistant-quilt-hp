@@ -485,22 +485,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         exited for good (e.g. a token refresh failed). Surface a repair
         issue and keep retrying a full restart with back-off — the polling
         fallback covers state in the meantime.
-
-        The restart back-off resets only if the stream had been up for
-        ``_STREAM_HEALTHY_S`` since it was (re)started: ``on_connected`` fires
-        as soon as Subscribe is opened, before the server has accepted it, so
-        a stream rejected right after connecting must keep escalating. Uptime
-        counts from the first connect, not the last: a dead login typically
-        surfaces as a Subscribe rejected right after one of the library's
-        internal reconnects, ending a session that was healthy for days.
         """
-        connected_at = self._stream_connected_at
-        self._stream_connected_at = None
-        if (
-            connected_at is not None
-            and time.monotonic() - connected_at >= _STREAM_HEALTHY_S
-        ):
-            self._stream_restart_delay = _STREAM_RESTART_INITIAL_DELAY_S
         self._stream_death_count += 1
         _LOGGER.warning(
             "Quilt stream died (%s); falling back to polling and retrying", err
@@ -517,7 +502,11 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self._schedule_stream_restart()
 
     def _schedule_stream_restart(self) -> None:
-        """Schedule a background task that restarts the dead stream."""
+        """Schedule a background task that restarts the dead stream.
+
+        Both ways a stream ends come through here: ``on_error``, and a clean
+        end, which fires no callback and is detected by the poll.
+        """
         if (
             self._stream_restart_task is not None
             and not self._stream_restart_task.done()
@@ -525,11 +514,32 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             return
         if self.config_entry is None:
             return
+        self._settle_stream_uptime()
         self._stream_restart_task = self.config_entry.async_create_background_task(
             self.hass,
             self._restart_stream_with_backoff(),
             name="quilt_hp-stream-restart",
         )
+
+    def _settle_stream_uptime(self) -> None:
+        """Close the ended stream session, resetting back-off if it was healthy.
+
+        The restart back-off resets only if the stream had been up for
+        ``_STREAM_HEALTHY_S`` since it was (re)started: ``on_connected`` fires
+        as soon as Subscribe is opened, before the server has accepted it, so
+        a stream rejected right after connecting must keep escalating. Uptime
+        counts from the first connect, not the last: a dead login typically
+        surfaces as a Subscribe rejected right after one of the library's
+        internal reconnects, ending a session that was healthy for days.
+        Clearing the timestamp lets the replacement stream be measured afresh.
+        """
+        connected_at = self._stream_connected_at
+        self._stream_connected_at = None
+        if (
+            connected_at is not None
+            and time.monotonic() - connected_at >= _STREAM_HEALTHY_S
+        ):
+            self._stream_restart_delay = _STREAM_RESTART_INITIAL_DELAY_S
 
     async def _restart_stream_with_backoff(self) -> None:
         """Restart the dead stream, backing off across consecutive deaths.

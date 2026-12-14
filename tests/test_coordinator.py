@@ -799,6 +799,39 @@ async def test_poll_detects_dead_stream_and_schedules_restart(
     assert "quilt_hp-stream-restart" in entry.created_task_names
 
 
+@pytest.mark.parametrize(("uptime_s", "expected_delay"), [(600.0, 30.0), (1.0, 240.0)])
+async def test_poll_restart_after_clean_end_settles_uptime(
+    hass: HomeAssistant, mock_client, uptime_s, expected_delay
+) -> None:
+    """A poll-triggered restart after a clean end settles the stream's uptime.
+
+    A cleanly ended stream fires no on_error, yet back-off must still reset
+    after a healthy session, and the timestamp must clear so the replacement
+    stream is measured afresh.
+    """
+    _client, stream = mock_client
+    entry = make_entry_mock()
+    coordinator = QuiltCoordinator(hass, entry, "user@example.com")
+    await coordinator.async_setup()
+    coordinator._stream_restart_delay = 240.0
+    on_connected = get_stream_callback(stream, "on_connected")
+
+    with (
+        patch("custom_components.quilt_hp.coordinator.async_delete_issue"),
+        patch(
+            "custom_components.quilt_hp.coordinator.time.monotonic",
+            side_effect=[1000.0, 1000.0 + uptime_s],
+        ),
+    ):
+        on_connected()
+        stream.stream_state = "stopped"
+        await coordinator._async_update_data()
+
+    assert "quilt_hp-stream-restart" in entry.created_task_names
+    assert coordinator._stream_restart_delay == expected_delay
+    assert coordinator._stream_connected_at is None
+
+
 async def test_poll_updates_last_full_fetch(hass: HomeAssistant, mock_client) -> None:
     _client, _stream = mock_client
     coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
