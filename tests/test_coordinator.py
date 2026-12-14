@@ -480,6 +480,36 @@ async def test_restart_backoff_reset_after_healthy_connection(
     assert coordinator._stream_restart_delay == 30.0
 
 
+async def test_restart_backoff_reset_after_long_session_with_reconnects(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """Uptime counts from the first connect, not the library's last reconnect.
+
+    A dead login usually surfaces right after an internal reconnect, so a
+    session that was healthy for hours must still reset the delay.
+    """
+    _client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+    coordinator._stream_restart_delay = 240.0
+    on_connected = get_stream_callback(stream, "on_connected")
+    on_error = get_stream_callback(stream, "on_error")
+
+    with (
+        patch("custom_components.quilt_hp.coordinator.async_create_issue"),
+        patch("custom_components.quilt_hp.coordinator.async_delete_issue"),
+        patch(
+            "custom_components.quilt_hp.coordinator.time.monotonic",
+            side_effect=[1000.0, 9000.0, 9001.0],
+        ),
+    ):
+        on_connected()  # session starts
+        on_connected()  # library reconnects hours later
+        on_error(Exception("UNAUTHENTICATED"))  # rejected 1 s after reconnect
+
+    assert coordinator._stream_restart_delay == 30.0
+
+
 # ── Auth retry ────────────────────────────────────────────────────────────────
 
 

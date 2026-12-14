@@ -126,7 +126,9 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self._stream_connected_once: bool = False
         self._stream_restart_task: asyncio.Task[None] | None = None
         self._stream_restart_delay: float = _STREAM_RESTART_INITIAL_DELAY_S
-        self._stream_connected_at: float | None = None  # time.monotonic()
+        # time.monotonic() of the first connect since the stream (re)started;
+        # the library's own internal reconnects do not move it.
+        self._stream_connected_at: float | None = None
         self._was_available: bool = True  # Track connection state for logging
         self._full_refresh_inflight: bool = False
         self._full_refresh_queued: bool = False
@@ -484,10 +486,13 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         issue and keep retrying a full restart with back-off — the polling
         fallback covers state in the meantime.
 
-        The restart back-off resets only if the stream had stayed up for
-        ``_STREAM_HEALTHY_S``: ``on_connected`` fires as soon as Subscribe is
-        opened, before the server has accepted it, so a stream rejected right
-        after connecting must keep escalating.
+        The restart back-off resets only if the stream had been up for
+        ``_STREAM_HEALTHY_S`` since it was (re)started: ``on_connected`` fires
+        as soon as Subscribe is opened, before the server has accepted it, so
+        a stream rejected right after connecting must keep escalating. Uptime
+        counts from the first connect, not the last: a dead login typically
+        surfaces as a Subscribe rejected right after one of the library's
+        internal reconnects, ending a session that was healthy for days.
         """
         connected_at = self._stream_connected_at
         self._stream_connected_at = None
@@ -598,7 +603,8 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         if self._stream_death_count > 0:
             _LOGGER.info("Quilt stream connection restored")
         self._stream_death_count = 0
-        self._stream_connected_at = time.monotonic()
+        if self._stream_connected_at is None:
+            self._stream_connected_at = time.monotonic()
         async_delete_issue(self.hass, DOMAIN, _ISSUE_STREAM_DEGRADED)
         if is_reconnect and self.config_entry is not None:
             self.config_entry.async_create_background_task(
