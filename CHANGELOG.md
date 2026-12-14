@@ -10,6 +10,7 @@
   Home Assistant 2027.12.
 
 ### Changed
+- **Requires Home Assistant 2026.12.0 or newer.**
 - Installation docs now cover the **Home Assistant Marketplace** (Settings →
   Marketplace), which replaces HACS on Home Assistant 2026.11, including a
   Marketplace badge and a one-click setup link.
