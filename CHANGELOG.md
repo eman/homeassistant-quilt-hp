@@ -23,6 +23,9 @@
 
 ### Changed
 - **Requires Home Assistant 2026.12.0 or newer.**
+- Requires `quilt-hp-python>=0.6.1,<0.7`. The 0.6.1 fixes are in the
+  library's CLI, TUI and Bluetooth client, which the integration doesn't use;
+  the cloud API it talks to is unchanged.
 - The README is now a short overview: what the integration does, installation,
   setup and where to get help. The entity reference, configuration details,
   automation examples and troubleshooting moved to `docs/`, and the two
