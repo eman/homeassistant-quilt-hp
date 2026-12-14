@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [6.3.0] - 2026-12-14
+
 ### Fixed
 - Use attribute assignments for device information to eliminate Home Assistant
   deprecation warnings and support the DeviceInfo dataclass API required in
@@ -476,7 +478,8 @@
 - JWT token persistence via `HATokenStore` (HA `Storage` API)
 - Automatic token refresh with transparent re-login on expiry
 
-[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.2.0...HEAD
+[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.0...HEAD
+[6.3.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.2.0...v6.3.0
 [6.2.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.1.0...v6.2.0
 [6.1.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.0.2...v6.1.0
 [6.0.2]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.0.1...v6.0.2
