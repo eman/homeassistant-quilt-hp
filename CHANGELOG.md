@@ -10,6 +10,9 @@
   seconds up to 10 minutes instead of retrying every 30 seconds forever. If the
   cause is a revoked or expired login, the integration asks you to
   re-authenticate rather than retrying a login that cannot succeed.
+- A temporary sign-in failure (Quilt's login service throttling requests or
+  briefly unavailable) no longer asks you to re-authenticate; the integration
+  retries later instead.
 - Two Quilt accounts refreshing their logins at the same time no longer erase
   each other's saved login, which forced an emailed code on the next sign-in.
 - Saved logins are now deleted when no config entry uses them: after

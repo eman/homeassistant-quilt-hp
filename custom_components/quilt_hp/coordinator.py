@@ -53,6 +53,19 @@ _STREAM_RESTART_MAX_DELAY_S: float = 600.0
 # A stream must stay up this long before its restart back-off resets. Matches
 # the library's own threshold for treating a connection as healthy.
 _STREAM_HEALTHY_S: float = 30.0
+# Cognito error codes meaning "try again later", not "credentials rejected".
+# The library wraps every Cognito ClientError as QuiltAuthError, keeping the
+# original as __cause__.
+_TRANSIENT_COGNITO_CODES: frozenset[str] = frozenset(
+    {
+        "InternalErrorException",
+        "LimitExceededException",
+        "RequestTimeoutException",
+        "ServiceUnavailableException",
+        "ThrottlingException",
+        "TooManyRequestsException",
+    }
+)
 
 # Stream states in which the library's reconnect loop has exited for good.
 _STREAM_DEAD_STATES: frozenset[str] = frozenset({"stopped", "error"})
@@ -783,6 +796,14 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         try:
             await self._client.login()
         except QuiltError as auth_err:
+            if _is_transient_auth_failure(auth_err):
+                # Throttling or a Cognito/network outage says nothing about
+                # the credentials: let the caller fail and retry later
+                # instead of forcing the user through reauth.
+                _LOGGER.warning(
+                    "Quilt re-authentication failed temporarily: %s", auth_err
+                )
+                raise
             _LOGGER.error("Quilt re-authentication failed: %s", auth_err)
             raise ConfigEntryAuthFailed(
                 "Quilt authentication failed. Please re-authenticate.",
@@ -798,6 +819,22 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
                 translation_domain=DOMAIN,
                 translation_key="auth_failed",
             ) from err
+
+
+def _is_transient_auth_failure(err: QuiltError) -> bool:
+    """Return True if a failed login does not mean the credentials are bad.
+
+    Only a ``QuiltAuthError`` can reject credentials, and only when Cognito's
+    error code is not a known transient one. Anything unrecognised is treated
+    as a rejection, which at worst asks the user to reauthenticate.
+    """
+    if not isinstance(err, QuiltAuthError):
+        return True
+    response = getattr(err.__cause__, "response", None)
+    if not isinstance(response, dict):
+        return False
+    code = response.get("Error", {}).get("Code")
+    return code in _TRANSIENT_COGNITO_CODES
 
 
 def _snapshot_has(snapshot: SystemSnapshot, kind: str, object_id: str) -> bool:

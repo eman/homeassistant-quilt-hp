@@ -483,6 +483,76 @@ async def test_restart_backoff_reset_after_healthy_connection(
 # ── Auth retry ────────────────────────────────────────────────────────────────
 
 
+def _cognito_error(code: str) -> QuiltAuthError:
+    """Build a QuiltAuthError the way the library wraps a Cognito ClientError."""
+    from botocore.exceptions import ClientError
+
+    cause = ClientError({"Error": {"Code": code, "Message": "x"}}, "InitiateAuth")
+    err = QuiltAuthError(f"Token refresh failed [{code}]: x")
+    err.__cause__ = cause
+    return err
+
+
+@pytest.mark.parametrize(
+    "login_error",
+    [
+        _cognito_error("TooManyRequestsException"),
+        _cognito_error("InternalErrorException"),
+        QuiltError("connection reset"),
+    ],
+)
+async def test_auth_retry_transient_login_failure_does_not_reauth(
+    hass: HomeAssistant, mock_client, login_error
+) -> None:
+    """Throttling or an outage during re-login is not a credential verdict."""
+    client, _stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    client.login = AsyncMock(side_effect=login_error)
+    with pytest.raises(QuiltError) as excinfo:
+        await coordinator._with_auth_retry(
+            AsyncMock(side_effect=QuiltAuthError("expired"))
+        )
+    assert excinfo.value is login_error
+
+
+async def test_auth_retry_rejected_refresh_token_reauths(
+    hass: HomeAssistant, mock_client
+) -> None:
+    client, _stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    client.login = AsyncMock(side_effect=_cognito_error("NotAuthorizedException"))
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._with_auth_retry(
+            AsyncMock(side_effect=QuiltAuthError("expired"))
+        )
+
+
+async def test_restart_stream_transient_auth_failure_keeps_retrying(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """Cognito throttling during a restart backs off instead of forcing reauth."""
+    client, stream = mock_client
+    entry = make_entry_mock()
+    coordinator = QuiltCoordinator(hass, entry, "user@example.com")
+    await coordinator.async_setup()
+    stream.start.reset_mock()
+
+    snapshot = client.get_snapshot.return_value
+    client.get_snapshot.side_effect = [QuiltAuthError("expired"), snapshot]
+    client.login = AsyncMock(side_effect=_cognito_error("TooManyRequestsException"))
+    sleep = AsyncMock()
+    with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", sleep):
+        await coordinator._restart_stream_with_backoff()
+
+    entry.async_start_reauth.assert_not_called()
+    assert [c.args[0] for c in sleep.await_args_list] == [30.0, 60.0]
+    stream.start.assert_awaited_once()
+
+
 async def test_set_indoor_unit_applies_result_to_snapshot(
     hass: HomeAssistant, mock_client
 ) -> None:
@@ -542,7 +612,7 @@ async def test_auth_retry_login_failure_raises_config_entry_auth_failed(
     await coordinator.async_setup()
 
     client.set_indoor_unit = AsyncMock(side_effect=QuiltAuthError("expired"))
-    client.login = AsyncMock(side_effect=QuiltError("re-login failed"))
+    client.login = AsyncMock(side_effect=QuiltAuthError("re-login failed"))
 
     with pytest.raises(ConfigEntryAuthFailed):
         await coordinator.async_set_indoor_unit(make_idu(), led_brightness=1.0)
@@ -679,7 +749,7 @@ async def test_poll_auth_failure_propagates_config_entry_auth_failed(
     await coordinator.async_setup()
 
     client.get_snapshot.side_effect = QuiltAuthError("expired")
-    client.login = AsyncMock(side_effect=QuiltError("re-login failed"))
+    client.login = AsyncMock(side_effect=QuiltAuthError("re-login failed"))
 
     with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._async_update_data()
@@ -789,7 +859,7 @@ async def test_energy_auth_failure_raises_and_clears_inflight(
 
     coordinator._energy_last_attempt = None
     client.get_energy = AsyncMock(side_effect=QuiltAuthError("expired"))
-    client.login = AsyncMock(side_effect=QuiltError("re-login failed"))
+    client.login = AsyncMock(side_effect=QuiltAuthError("re-login failed"))
 
     with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._async_update_energy()

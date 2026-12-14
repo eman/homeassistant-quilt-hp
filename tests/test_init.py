@@ -197,23 +197,33 @@ async def test_async_migrate_entry_unknown_version(hass: HomeAssistant) -> None:
 # ── async_remove_entry ────────────────────────────────────────────────────────
 
 
+async def _seed_tokens(hass: HomeAssistant, email: str) -> None:
+    from quilt_hp.tokens import CachedTokens
+
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    await get_token_store(hass).save(
+        email, CachedTokens(id_token="id", refresh_token="ref", expires_at=1)
+    )
+
+
+async def _has_tokens(hass: HomeAssistant, email: str) -> bool:
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    return (await get_token_store(hass).load(email)) is not None
+
+
 async def test_async_remove_entry_deletes_tokens_for_last_entry(
     hass: HomeAssistant,
 ) -> None:
     """Removing the last entry for an email must delete its cached tokens."""
     entry = _make_entry()
+    await _seed_tokens(hass, "test@example.com")
 
-    with (
-        patch.object(hass.config_entries, "async_entries", return_value=[entry]),
-        patch(
-            "custom_components.quilt_hp.token_store.get_token_store"
-        ) as mock_get_store,
-    ):
-        mock_store = mock_get_store.return_value
-        mock_store.delete = AsyncMock()
+    with patch.object(hass.config_entries, "async_entries", return_value=[entry]):
         await async_remove_entry(hass, entry)
 
-    mock_store.delete.assert_awaited_once_with("test@example.com")
+    assert not await _has_tokens(hass, "test@example.com")
 
 
 async def test_async_remove_entry_keeps_tokens_when_email_shared(
@@ -222,18 +232,14 @@ async def test_async_remove_entry_keeps_tokens_when_email_shared(
     """Tokens must survive when another entry uses the same account."""
     entry = _make_entry("entry-1")
     other = _make_entry("entry-2")
+    await _seed_tokens(hass, "test@example.com")
 
-    with (
-        patch.object(hass.config_entries, "async_entries", return_value=[entry, other]),
-        patch(
-            "custom_components.quilt_hp.token_store.get_token_store"
-        ) as mock_get_store,
+    with patch.object(
+        hass.config_entries, "async_entries", return_value=[entry, other]
     ):
-        mock_store = mock_get_store.return_value
-        mock_store.delete = AsyncMock()
         await async_remove_entry(hass, entry)
 
-    mock_store.delete.assert_not_awaited()
+    assert await _has_tokens(hass, "test@example.com")
 
 
 async def test_async_remove_entry_no_email(hass: HomeAssistant) -> None:

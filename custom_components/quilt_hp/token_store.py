@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Callable
 import logging
 from typing import Any
 
@@ -76,8 +77,15 @@ class HATokenStore:
             }
             await self._store.async_save(data)
 
-    async def delete(self, email: str) -> None:
-        """Remove any cached tokens for *email*."""
+    async def delete(
+        self, email: str, *, keep_if: Callable[[], bool] | None = None
+    ) -> None:
+        """Remove any cached tokens for *email*.
+
+        *keep_if* is checked under the write lock, immediately before removal:
+        if it returns True the tokens are kept. Ownership can change while the
+        delete waits for the lock, so a check made before calling is stale.
+        """
         async with self._write_lock:
             data = await self._store.async_load() or {}
             if not isinstance(data, dict):
@@ -87,6 +95,8 @@ class HATokenStore:
                 await self._store.async_remove()
                 return
             if email not in data:
+                return
+            if keep_if is not None and keep_if():
                 return
             del data[email]
             if data:
@@ -143,9 +153,13 @@ async def async_delete_unused_tokens(
     the last entry for the email is gone and no in-progress config flow holds
     them. *ignore_entry_id* excludes an entry that is being removed.
     """
-    if _flow_holds(hass)[email] > 0:
-        return
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.entry_id != ignore_entry_id and entry.data.get(CONF_EMAIL) == email:
-            return
-    await get_token_store(hass).delete(email)
+
+    def _in_use() -> bool:
+        if _flow_holds(hass)[email] > 0:
+            return True
+        return any(
+            entry.entry_id != ignore_entry_id and entry.data.get(CONF_EMAIL) == email
+            for entry in hass.config_entries.async_entries(DOMAIN)
+        )
+
+    await get_token_store(hass).delete(email, keep_if=_in_use)
