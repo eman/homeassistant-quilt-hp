@@ -21,7 +21,7 @@ from .const import (
 )
 from .coordinator import QuiltCoordinator
 from .registry import async_remove_stale_devices, device_identifiers
-from .token_store import HATokenStore
+from .token_store import async_delete_unused_tokens
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,9 +74,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: QuiltConfigEntry) -> boo
         raise ConfigEntryNotReady(f"Quilt setup failed: {err}") from err
 
     entry.runtime_data = coordinator
+
+    async def _async_shutdown() -> None:
+        await coordinator.async_shutdown()
+        # A reconfigure that moved this entry to another account updates
+        # entry.data before reloading. The flow already dropped the old
+        # account's tokens, but this coordinator could have re-saved them on a
+        # token refresh until now; with its client closed, delete them for good.
+        if entry.data.get(CONF_EMAIL) != email:
+            await async_delete_unused_tokens(hass, email)
+
     # Register cleanup before forwarding platforms so a failing platform
     # setup still closes the stream and gRPC channel.
-    entry.async_on_unload(coordinator.async_shutdown)
+    entry.async_on_unload(_async_shutdown)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -139,9 +149,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     (multiple homes on one account share credentials).
     """
     email: str | None = entry.data.get(CONF_EMAIL)
-    if not email:
-        return
-    for other in hass.config_entries.async_entries(DOMAIN):
-        if other.entry_id != entry.entry_id and other.data.get(CONF_EMAIL) == email:
-            return
-    await HATokenStore(hass).delete(email)
+    if email:
+        await async_delete_unused_tokens(hass, email, ignore_entry_id=entry.entry_id)

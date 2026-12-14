@@ -48,8 +48,11 @@ async def test_async_setup_entry_success(hass: HomeAssistant) -> None:
     assert result is True
     mock_coordinator.async_setup.assert_awaited_once()
     assert entry.runtime_data is mock_coordinator
-    # Shutdown cleanup must be registered before platforms are forwarded.
-    entry.async_on_unload.assert_any_call(mock_coordinator.async_shutdown)
+    # Shutdown cleanup must be registered first, before platforms are
+    # forwarded, so a failing platform setup still closes the stream.
+    shutdown = entry.async_on_unload.call_args_list[0].args[0]
+    await shutdown()
+    mock_coordinator.async_shutdown.assert_awaited_once()
 
 
 async def test_async_setup_entry_timeout(hass: HomeAssistant) -> None:
@@ -194,21 +197,33 @@ async def test_async_migrate_entry_unknown_version(hass: HomeAssistant) -> None:
 # ── async_remove_entry ────────────────────────────────────────────────────────
 
 
+async def _seed_tokens(hass: HomeAssistant, email: str) -> None:
+    from quilt_hp.tokens import CachedTokens
+
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    await get_token_store(hass).save(
+        email, CachedTokens(id_token="id", refresh_token="ref", expires_at=1)
+    )
+
+
+async def _has_tokens(hass: HomeAssistant, email: str) -> bool:
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    return (await get_token_store(hass).load(email)) is not None
+
+
 async def test_async_remove_entry_deletes_tokens_for_last_entry(
     hass: HomeAssistant,
 ) -> None:
     """Removing the last entry for an email must delete its cached tokens."""
     entry = _make_entry()
+    await _seed_tokens(hass, "test@example.com")
 
-    with (
-        patch.object(hass.config_entries, "async_entries", return_value=[entry]),
-        patch("custom_components.quilt_hp.HATokenStore") as mock_store_class,
-    ):
-        mock_store = mock_store_class.return_value
-        mock_store.delete = AsyncMock()
+    with patch.object(hass.config_entries, "async_entries", return_value=[entry]):
         await async_remove_entry(hass, entry)
 
-    mock_store.delete.assert_awaited_once_with("test@example.com")
+    assert not await _has_tokens(hass, "test@example.com")
 
 
 async def test_async_remove_entry_keeps_tokens_when_email_shared(
@@ -217,24 +232,24 @@ async def test_async_remove_entry_keeps_tokens_when_email_shared(
     """Tokens must survive when another entry uses the same account."""
     entry = _make_entry("entry-1")
     other = _make_entry("entry-2")
+    await _seed_tokens(hass, "test@example.com")
 
-    with (
-        patch.object(hass.config_entries, "async_entries", return_value=[entry, other]),
-        patch("custom_components.quilt_hp.HATokenStore") as mock_store_class,
+    with patch.object(
+        hass.config_entries, "async_entries", return_value=[entry, other]
     ):
-        mock_store = mock_store_class.return_value
-        mock_store.delete = AsyncMock()
         await async_remove_entry(hass, entry)
 
-    mock_store.delete.assert_not_awaited()
+    assert await _has_tokens(hass, "test@example.com")
 
 
 async def test_async_remove_entry_no_email(hass: HomeAssistant) -> None:
     entry = _make_entry()
     entry.data = {}
 
-    with patch("custom_components.quilt_hp.HATokenStore") as mock_store_class:
-        mock_store = mock_store_class.return_value
+    with patch(
+        "custom_components.quilt_hp.token_store.get_token_store"
+    ) as mock_get_store:
+        mock_store = mock_get_store.return_value
         mock_store.delete = AsyncMock()
         await async_remove_entry(hass, entry)
 
@@ -252,6 +267,66 @@ def _dial_snapshot():
     ctrl = make_controller()
     ctrl.remote_sensor_mode = RemoteSensorControlMode.ENABLED
     return make_snapshot(controllers=[ctrl])
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_unload_after_email_change_deletes_old_tokens(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """Tokens the old account's coordinator re-saved go once it has stopped.
+
+    A reconfigure updates ``entry.data`` before the reload unloads the running
+    coordinator, which could still refresh and save the old account's tokens.
+    """
+    from pytest_homeassistant.common import MockConfigEntry
+
+    from custom_components.quilt_hp.const import DOMAIN
+
+    client, _stream = mock_client
+    client.get_snapshot = AsyncMock(return_value=_dial_snapshot())
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"email": "old@b.com", "system_id": "sys-001"}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Updating the entry fires its update listener, which reloads it: the
+    # old-account coordinator is unloaded and a new-account one set up.
+    with patch(
+        "custom_components.quilt_hp.async_delete_unused_tokens", new=AsyncMock()
+    ) as mock_delete:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "email": "new@b.com"}
+        )
+        await hass.async_block_till_done()
+
+    mock_delete.assert_awaited_once_with(hass, "old@b.com")
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_unload_without_email_change_keeps_tokens(
+    hass: HomeAssistant, mock_client
+) -> None:
+    from pytest_homeassistant.common import MockConfigEntry
+
+    from custom_components.quilt_hp.const import DOMAIN
+
+    client, _stream = mock_client
+    client.get_snapshot = AsyncMock(return_value=_dial_snapshot())
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"email": "a@b.com", "system_id": "sys-001"}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    with patch(
+        "custom_components.quilt_hp.async_delete_unused_tokens", new=AsyncMock()
+    ) as mock_delete:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    mock_delete.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")

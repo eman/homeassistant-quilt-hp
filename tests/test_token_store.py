@@ -237,3 +237,69 @@ async def test_delete_non_dict_store_clears_instead_of_raising(hass) -> None:
 
     mock_save.assert_not_awaited()
     mock_remove.assert_awaited_once()
+
+
+async def test_get_token_store_is_shared(hass) -> None:
+    """Every caller must get the same store, so they share one write lock."""
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    assert get_token_store(hass) is get_token_store(hass)
+
+
+async def test_concurrent_saves_from_separate_callers_keep_both_accounts(
+    hass,
+) -> None:
+    """Two accounts refreshing at once must not drop each other's tokens.
+
+    Separate store instances each loaded ``{}`` and saved only their own
+    email, so the second save erased the first account's refresh token.
+    """
+    import asyncio
+
+    from custom_components.quilt_hp.token_store import get_token_store
+
+    await asyncio.gather(
+        get_token_store(hass).save(
+            "a@example.com",
+            CachedTokens(id_token="ida", refresh_token="refa", expires_at=1),
+        ),
+        get_token_store(hass).save(
+            "b@example.com",
+            CachedTokens(id_token="idb", refresh_token="refb", expires_at=2),
+        ),
+    )
+
+    store = get_token_store(hass)
+    assert (await store.load("a@example.com")) is not None
+    assert (await store.load("b@example.com")) is not None
+
+
+async def test_delete_unused_rechecks_ownership_under_lock(hass) -> None:
+    """A flow that claims the email while delete waits for the lock keeps it.
+
+    The ownership check must run inside the locked delete, not before it.
+    """
+    import asyncio
+
+    from custom_components.quilt_hp.token_store import (
+        async_delete_unused_tokens,
+        get_token_store,
+        hold_tokens,
+        release_tokens,
+    )
+
+    store = get_token_store(hass)
+    await store.save(
+        "a@example.com", CachedTokens(id_token="id", refresh_token="r", expires_at=1)
+    )
+
+    async with store._write_lock:  # e.g. another account's save in progress
+        deletion = asyncio.create_task(
+            async_delete_unused_tokens(hass, "a@example.com")
+        )
+        await asyncio.sleep(0)  # deletion checks in and waits for the lock
+        hold_tokens(hass, "a@example.com")  # a new setup flow claims the email
+    await deletion
+
+    assert (await store.load("a@example.com")) is not None
+    release_tokens(hass, "a@example.com")

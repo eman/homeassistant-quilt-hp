@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
@@ -40,7 +41,7 @@ from .const import (
     ENERGY_UPDATE_INTERVAL_MINUTES,
 )
 from .registry import async_remove_deleted
-from .token_store import HATokenStore
+from .token_store import get_token_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +50,22 @@ _ISSUE_STREAM_DEGRADED: str = "stream_degraded"
 # Back-off bounds for restarting a permanently dead stream.
 _STREAM_RESTART_INITIAL_DELAY_S: float = 30.0
 _STREAM_RESTART_MAX_DELAY_S: float = 600.0
+# A stream must stay up this long before its restart back-off resets. Matches
+# the library's own threshold for treating a connection as healthy.
+_STREAM_HEALTHY_S: float = 30.0
+# Cognito error codes meaning "try again later", not "credentials rejected".
+# The library wraps every Cognito ClientError as QuiltAuthError, keeping the
+# original as __cause__.
+_TRANSIENT_COGNITO_CODES: frozenset[str] = frozenset(
+    {
+        "InternalErrorException",
+        "LimitExceededException",
+        "RequestTimeoutException",
+        "ServiceUnavailableException",
+        "ThrottlingException",
+        "TooManyRequestsException",
+    }
+)
 
 # Stream states in which the library's reconnect loop has exited for good.
 _STREAM_DEAD_STATES: frozenset[str] = frozenset({"stopped", "error"})
@@ -101,13 +118,17 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             name=DOMAIN,
             update_interval=timedelta(minutes=self._poll_minutes),
         )
-        token_store = HATokenStore(hass)
+        token_store = get_token_store(hass)
         self._client: QuiltClient = QuiltClient(email, token_store=token_store)
         self._system_id: str | None = system_id  # None → library picks default
         self._stream: NotifierStream | None = None
         self._stream_death_count: int = 0
         self._stream_connected_once: bool = False
         self._stream_restart_task: asyncio.Task[None] | None = None
+        self._stream_restart_delay: float = _STREAM_RESTART_INITIAL_DELAY_S
+        # time.monotonic() of the first connect since the stream (re)started;
+        # the library's own internal reconnects do not move it.
+        self._stream_connected_at: float | None = None
         self._was_available: bool = True  # Track connection state for logging
         self._full_refresh_inflight: bool = False
         self._full_refresh_queued: bool = False
@@ -481,7 +502,11 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self._schedule_stream_restart()
 
     def _schedule_stream_restart(self) -> None:
-        """Schedule a background task that restarts the dead stream."""
+        """Schedule a background task that restarts the dead stream.
+
+        Both ways a stream ends come through here: ``on_error``, and a clean
+        end, which fires no callback and is detected by the poll.
+        """
         if (
             self._stream_restart_task is not None
             and not self._stream_restart_task.done()
@@ -489,36 +514,89 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             return
         if self.config_entry is None:
             return
+        self._settle_stream_uptime()
         self._stream_restart_task = self.config_entry.async_create_background_task(
             self.hass,
             self._restart_stream_with_backoff(),
             name="quilt_hp-stream-restart",
         )
 
+    def _settle_stream_uptime(self) -> None:
+        """Close the ended stream session, resetting back-off if it was healthy.
+
+        The restart back-off resets only if the stream had been up for
+        ``_STREAM_HEALTHY_S`` since it was (re)started: ``on_connected`` fires
+        as soon as Subscribe is opened, before the server has accepted it, so
+        a stream rejected right after connecting must keep escalating. Uptime
+        counts from the first connect, not the last: a dead login typically
+        surfaces as a Subscribe rejected right after one of the library's
+        internal reconnects, ending a session that was healthy for days.
+        Clearing the timestamp lets the replacement stream be measured afresh.
+        """
+        connected_at = self._stream_connected_at
+        self._stream_connected_at = None
+        if (
+            connected_at is not None
+            and time.monotonic() - connected_at >= _STREAM_HEALTHY_S
+        ):
+            self._stream_restart_delay = _STREAM_RESTART_INITIAL_DELAY_S
+
     async def _restart_stream_with_backoff(self) -> None:
-        """Retry restarting the stream until it succeeds or auth fails."""
-        delay = _STREAM_RESTART_INITIAL_DELAY_S
+        """Restart the dead stream, backing off across consecutive deaths.
+
+        ``NotifierStream.start()`` only spawns the listener task, so its
+        returning says nothing about the stream's health. The delay therefore
+        lives on the coordinator: every attempt doubles it, and only a stream
+        that stayed up for ``_STREAM_HEALTHY_S`` resets it (in
+        ``_on_stream_error``). A stream that keeps dying right after restart
+        escalates toward ``_STREAM_RESTART_MAX_DELAY_S`` instead of retrying
+        every 30 s.
+
+        With ``max_reconnects=-1`` the stream dies for good only when a token
+        refresh failed, which may be a revoked refresh token or a transient
+        outage. A snapshot fetch through ``_with_auth_retry`` tells the two
+        apart before reconnecting: an auth failure starts reauth and stops
+        retrying, anything else retries later. The fresh snapshot also gives
+        the new stream current topics.
+        """
         while True:
+            delay = self._stream_restart_delay
+            self._stream_restart_delay = min(delay * 2, _STREAM_RESTART_MAX_DELAY_S)
             await asyncio.sleep(delay)
             try:
-                if self._stream is not None:
-                    with contextlib.suppress(Exception):
-                        await self._stream.stop()
-                    self._stream = None
-                await self._start_stream(self.data)
-            except QuiltAuthError as err:
-                _LOGGER.error("Quilt stream restart failed authentication: %s", err)
+                snapshot = await self._with_auth_retry(
+                    lambda: self._client.get_snapshot(system_id=self._system_id)
+                )
+            except ConfigEntryAuthFailed:
+                _LOGGER.error("Quilt stream not restarted: authentication failed")
                 if self.config_entry is not None:
                     self.config_entry.async_start_reauth(self.hass)
                 return
             except Exception as err:
                 _LOGGER.debug(
-                    "Quilt stream restart failed (%s); retrying in %.0fs", err, delay
+                    "Quilt stream restart failed (%s); retrying in %.0fs",
+                    err,
+                    self._stream_restart_delay,
                 )
-                delay = min(delay * 2, _STREAM_RESTART_MAX_DELAY_S)
-            else:
-                _LOGGER.info("Quilt stream restarted")
-                return
+                continue
+
+            self._last_full_fetch = dt_util.utcnow()
+            self.async_set_updated_data(snapshot)
+            if self._stream is not None:
+                with contextlib.suppress(Exception):
+                    await self._stream.stop()
+                self._stream = None
+            try:
+                await self._start_stream(snapshot)
+            except Exception as err:
+                _LOGGER.debug(
+                    "Quilt stream restart failed (%s); retrying in %.0fs",
+                    err,
+                    self._stream_restart_delay,
+                )
+                continue
+            _LOGGER.info("Quilt stream restart started")
+            return
 
     def _on_stream_connected(self) -> None:
         """Handle the stream (re)connecting.
@@ -535,6 +613,8 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         if self._stream_death_count > 0:
             _LOGGER.info("Quilt stream connection restored")
         self._stream_death_count = 0
+        if self._stream_connected_at is None:
+            self._stream_connected_at = time.monotonic()
         async_delete_issue(self.hass, DOMAIN, _ISSUE_STREAM_DEGRADED)
         if is_reconnect and self.config_entry is not None:
             self.config_entry.async_create_background_task(
@@ -732,6 +812,14 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         try:
             await self._client.login()
         except QuiltError as auth_err:
+            if _is_transient_auth_failure(auth_err):
+                # Throttling or a Cognito/network outage says nothing about
+                # the credentials: let the caller fail and retry later
+                # instead of forcing the user through reauth.
+                _LOGGER.warning(
+                    "Quilt re-authentication failed temporarily: %s", auth_err
+                )
+                raise
             _LOGGER.error("Quilt re-authentication failed: %s", auth_err)
             raise ConfigEntryAuthFailed(
                 "Quilt authentication failed. Please re-authenticate.",
@@ -747,6 +835,22 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
                 translation_domain=DOMAIN,
                 translation_key="auth_failed",
             ) from err
+
+
+def _is_transient_auth_failure(err: QuiltError) -> bool:
+    """Return True if a failed login does not mean the credentials are bad.
+
+    Only a ``QuiltAuthError`` can reject credentials, and only when Cognito's
+    error code is not a known transient one. Anything unrecognised is treated
+    as a rejection, which at worst asks the user to reauthenticate.
+    """
+    if not isinstance(err, QuiltAuthError):
+        return True
+    response = getattr(err.__cause__, "response", None)
+    if not isinstance(response, dict):
+        return False
+    code = response.get("Error", {}).get("Code")
+    return code in _TRANSIENT_COGNITO_CODES
 
 
 def _snapshot_has(snapshot: SystemSnapshot, kind: str, object_id: str) -> bool:

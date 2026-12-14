@@ -6,6 +6,20 @@
 - Use attribute assignments for device information to eliminate Home Assistant
   deprecation warnings and support the DeviceInfo dataclass API required in
   Home Assistant 2027.12.
+- When the live connection to Quilt dies, restarts now back off from 30
+  seconds up to 10 minutes instead of retrying every 30 seconds forever. If the
+  cause is a revoked or expired login, the integration asks you to
+  re-authenticate rather than retrying a login that cannot succeed.
+- A temporary sign-in failure (Quilt's login service throttling requests or
+  briefly unavailable) no longer asks you to re-authenticate; the integration
+  retries later instead.
+- Two Quilt accounts refreshing their logins at the same time no longer erase
+  each other's saved login, which forced an emailed code on the next sign-in.
+- Saved logins are now deleted when no config entry uses them: after
+  abandoning setup partway through, or after reconfiguring an entry to a
+  different email address.
+- The email address is no longer written to the log when a saved login is
+  unreadable.
 
 ### Changed
 - **Requires Home Assistant 2026.12.0 or newer.**

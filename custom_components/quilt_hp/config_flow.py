@@ -29,7 +29,12 @@ from .const import (
     COORDINATOR_UPDATE_INTERVAL_MINUTES,
     DOMAIN,
 )
-from .token_store import HATokenStore
+from .token_store import (
+    async_delete_unused_tokens,
+    get_token_store,
+    hold_tokens,
+    release_tokens,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +72,10 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # is preserved. Resolved via _otp_future when the user submits the OTP.
         self._login_task: asyncio.Task[None] | None = None
         self._otp_future: asyncio.Future[str] | None = None
+        # Emails whose cached tokens this flow may leave without an owning
+        # config entry: every email it logged in with, plus the old email of
+        # a reconfigure that changed it. Cleaned up in async_remove.
+        self._token_emails: set[str] = set()
 
     # ------------------------------------------------------------------
     # Step 1: collect the email address and trigger the OTP send
@@ -102,7 +111,8 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         the login task is paused waiting for the OTP future and the caller
         should show the OTP form.  *error_key* is non-``None`` on failure.
         """
-        token_store = HATokenStore(self.hass)
+        token_store = get_token_store(self.hass)
+        self._claim_tokens(self._email)
         self._client = QuiltClient(self._email, token_store=token_store)
         _ = await self._client.__aenter__()
 
@@ -253,6 +263,7 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="already_configured")
 
         await self._cleanup_login()
+        self._claim_tokens(entry.data[CONF_EMAIL])
         return self.async_update_reload_and_abort(
             entry,
             unique_id=unique_id,
@@ -415,13 +426,39 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     @override
     def async_remove(self) -> None:
-        """Clean up when the flow is aborted or abandoned.
+        """Clean up when the flow finishes, aborts or is abandoned.
 
         A user who dismisses the OTP dialog would otherwise leave the login
         task parked on the OTP future and the gRPC channel open forever.
+
+        Login saves tokens before the flow knows whether an entry will own
+        them, so a flow abandoned after login (e.g. at the home picker), or a
+        reconfigure that moved an entry to another email, would leave refresh
+        tokens on disk for an email no entry uses. HA adds a finished flow's
+        entry before calling this, so "no entry uses the email" is reliable.
         """
-        if self._login_task is not None or self._client is not None:
-            _ = self.hass.async_create_task(self._cleanup_login())
+        if (
+            self._login_task is not None
+            or self._client is not None
+            or self._token_emails
+        ):
+            _ = self.hass.async_create_task(self._async_cleanup_after_flow())
+
+    async def _async_cleanup_after_flow(self) -> None:
+        """Close the login, then drop tokens no config entry owns."""
+        # Close first: a cancelled login must not save tokens after deletion.
+        await self._cleanup_login()
+        emails, self._token_emails = self._token_emails, set()
+        for email in emails:
+            release_tokens(self.hass, email)
+        for email in emails:
+            await async_delete_unused_tokens(self.hass, email)
+
+    def _claim_tokens(self, email: str) -> None:
+        """Record *email* for cleanup and hold its tokens until then."""
+        if email not in self._token_emails:
+            self._token_emails.add(email)
+            hold_tokens(self.hass, email)
 
 
 class QuiltOptionsFlow(config_entries.OptionsFlow):
