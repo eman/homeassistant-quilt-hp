@@ -59,9 +59,14 @@ the speed) plus explicit **Quiet / Low / Medium / High / Blast** speeds. Quilt's
 | HVAC capacity | `sensor` | Disabled |
 | HVAC power | `sensor` | Disabled |
 | Module power | `sensor` | Disabled |
+| LED power | `sensor` | Disabled |
 | Coefficient of performance | `sensor` | Disabled |
 | Outdoor unit share | `sensor` | Disabled |
 | Calibrated temperature | `sensor` | Disabled |
+| Coil temperature | `sensor` | Disabled |
+| Gas pipe temperature | `sensor` | Disabled |
+| Liquid pipe temperature | `sensor` | Disabled |
+| Inlet humidity | `sensor` | Disabled |
 | Radar channel 0 | `binary_sensor` | Disabled |
 | Radar channel 1 | `binary_sensor` | Disabled |
 | Radar phase signal | `sensor` | Disabled |
@@ -137,6 +142,8 @@ interchangeable:
 | Entity | Platform | Default |
 |---|---|---|
 | Outdoor temperature | `sensor` | Enabled |
+| Coil temperature | `sensor` | Disabled |
+| Exhaust temperature | `sensor` | Disabled |
 | Compressor frequency | `sensor` | Disabled |
 | High-side pressure | `sensor` | Disabled |
 | Low-side pressure | `sensor` | Disabled |
