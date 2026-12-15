@@ -70,7 +70,7 @@ from .entity import (
     odu_device_info,
     remote_sensor_device_info,
 )
-from .utils import normalize_float
+from .utils import is_device_online, normalize_float
 
 if TYPE_CHECKING:
     from . import QuiltConfigEntry
@@ -133,7 +133,7 @@ SPACE_SENSOR_DESCRIPTIONS: tuple[SpaceSensorDescription, ...] = (
 @dataclass(frozen=True, kw_only=True)
 class IDUSensorDescription(SensorEntityDescription):
     value_fn: Callable[[IndoorUnit], Any] = lambda _: None
-    available_fn: Callable[[IndoorUnit], bool] = lambda idu: idu.is_online
+    available_fn: Callable[[IndoorUnit], bool] = lambda idu: is_device_online(idu)
 
 
 IDU_SENSOR_DESCRIPTIONS: tuple[IDUSensorDescription, ...] = (
@@ -524,7 +524,7 @@ ODU_SENSOR_DESCRIPTIONS: tuple[ODUSensorDescription, ...] = (
 @dataclass(frozen=True, kw_only=True)
 class ControllerSensorDescription(SensorEntityDescription):
     value_fn: Callable[[Controller], Any] = lambda _: None
-    available_fn: Callable[[Controller], bool] = lambda ctrl: ctrl.is_online
+    available_fn: Callable[[Controller], bool] = lambda ctrl: is_device_online(ctrl)
     # Whether the Dial has the hardware for this sensor. A sensor is created
     # once the Dial shows it does (an offline Dial reports nothing), and then
     # kept, since its registry entry outlives a restart.
@@ -549,7 +549,8 @@ CONTROLLER_SENSOR_DESCRIPTIONS: tuple[ControllerSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         value_fn=lambda ctrl: _rounded(ctrl.humidity_percent, 1),
-        available_fn=lambda ctrl: ctrl.is_online and ctrl.humidity_percent is not None,
+        available_fn=lambda ctrl: is_device_online(ctrl)
+        and ctrl.humidity_percent is not None,
         exists_fn=lambda ctrl: ctrl.humidity_percent is not None,
     ),
     ControllerSensorDescription(
@@ -656,7 +657,8 @@ CONTROLLER_SENSOR_DESCRIPTIONS: tuple[ControllerSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfFrequency.MEGAHERTZ,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda ctrl: normalize_float(ctrl.wifi_freq_mhz),
-        available_fn=lambda ctrl: ctrl.is_online and ctrl.wifi_freq_mhz is not None,
+        available_fn=lambda ctrl: is_device_online(ctrl)
+        and ctrl.wifi_freq_mhz is not None,
         entity_registry_enabled_default=False,
     ),
     ControllerSensorDescription(

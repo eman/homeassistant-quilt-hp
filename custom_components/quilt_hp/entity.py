@@ -21,6 +21,7 @@ from quilt_hp.models.system import Location
 
 from .const import DOMAIN
 from .coordinator import QuiltCoordinator
+from .utils import is_device_online
 
 _MANUFACTURER: str = "Quilt"
 
@@ -118,7 +119,7 @@ class QuiltIDUEntity(QuiltEntity):
 
     def _model_available(self, idu: IndoorUnit) -> bool:
         """Return whether the entity is available given its (present) IDU."""
-        return idu.is_online
+        return is_device_online(idu)
 
     @property
     @override
@@ -150,7 +151,7 @@ class QuiltControllerEntity(QuiltEntity):
 
     def _model_available(self, ctrl: Controller) -> bool:
         """Return whether the entity is available given its (present) controller."""
-        return ctrl.is_online
+        return is_device_online(ctrl)
 
     @property
     @override

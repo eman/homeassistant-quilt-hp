@@ -67,6 +67,9 @@ _TRANSIENT_COGNITO_CODES: frozenset[str] = frozenset(
     }
 )
 
+# Recover unavailable entities without waiting for the normal fallback poll.
+_SNAPSHOT_RETRY_DELAY_S: float = 10.0
+
 # Stream states in which the library's reconnect loop has exited for good.
 _STREAM_DEAD_STATES: frozenset[str] = frozenset({"stopped", "error"})
 
@@ -725,7 +728,10 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             if self._was_available:
                 _LOGGER.warning("Quilt connection lost: %s", err)
                 self._was_available = False
-            raise UpdateFailed(f"Error fetching Quilt snapshot: {err}") from err
+            raise UpdateFailed(
+                f"Error fetching Quilt snapshot: {err}",
+                retry_after=_SNAPSHOT_RETRY_DELAY_S,
+            ) from err
 
         # A cleanly ended stream exits without any callback — detect it here
         # (no pushes also means the poll timer is running) and restart it.

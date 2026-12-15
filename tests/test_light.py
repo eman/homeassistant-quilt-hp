@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import math
 
 import pytest
@@ -159,3 +160,14 @@ async def test_turn_off(coordinator) -> None:
     await entity.async_turn_off()
     call_kwargs = coordinator.async_set_indoor_unit.call_args[1]
     assert call_kwargs["led_brightness"] == 0.0
+
+
+async def test_light_retains_state_until_eleven_minutes(coordinator, freezer) -> None:
+    """The LED must not falsely turn off at the library's five-minute cutoff."""
+    entity = QuiltLightEntity(coordinator, "idu-001")
+    freezer.tick(timedelta(minutes=10, seconds=59))
+    assert entity.available
+    assert entity.is_on
+    freezer.tick(timedelta(seconds=1))
+    assert not entity.available
+    assert not entity.is_on

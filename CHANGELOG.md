@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+- Keep indoor units and Dials available for 11 minutes after their last state
+  report, allowing for missed stream updates and delayed polls. Polling remains
+  unchanged; devices without a state timestamp still report offline.
+- Retry failed snapshot fetches after 10 seconds instead of waiting for the
+  normal polling interval, so a transient failure during stream reconnection
+  does not leave entities unavailable for five minutes after service recovers.
+
 ## [6.3.0] - 2026-12-14
 
 ### Fixed

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, PropertyMock
+from datetime import timedelta
+from unittest.mock import MagicMock
 
 from quilt_hp.models.enums import OccupancyState, Presence
 
@@ -36,9 +37,7 @@ async def test_async_setup_entry(hass) -> None:
     idu.presence = MagicMock()
     idu.presence.sensor0_presence = Presence.DETECTED
     idu.presence.sensor1_presence = Presence.UNDETECTED
-    type(idu).effective_occupancy_state = PropertyMock(
-        return_value=OccupancyState.DETECTED
-    )
+    idu.occupancy = MagicMock(occupancy_state=OccupancyState.DETECTED)
 
     controller = make_controller()
 
@@ -142,9 +141,7 @@ async def test_idu_radar_channel_sensors_unspecified(hass) -> None:
 async def test_idu_occupied_sensor(hass) -> None:
     """Test IDU occupied sensor (effective_occupancy_state)."""
     idu = make_idu()
-    type(idu).effective_occupancy_state = PropertyMock(
-        return_value=OccupancyState.DETECTED
-    )
+    idu.occupancy = MagicMock(occupancy_state=OccupancyState.DETECTED)
 
     snapshot = make_snapshot(indoor_units=[idu])
     coordinator = make_mock_coordinator(hass, snapshot)
@@ -285,3 +282,26 @@ async def test_controller_display_sensor(hass) -> None:
     assert sensor.is_on is False
     ctrl.view_state = ControllerViewState.GLANCE
     assert sensor.is_on is True
+
+
+async def test_presence_and_occupancy_survive_five_minutes(hass, freezer) -> None:
+    """The library's five-minute gate must not clear retained sensor values."""
+    idu = make_idu()
+    idu.presence = MagicMock(
+        sensor0_presence=Presence.DETECTED,
+        sensor1_presence=Presence.UNDETECTED,
+    )
+    idu.occupancy = MagicMock(occupancy_state=OccupancyState.DETECTED)
+    coordinator = make_mock_coordinator(hass, make_snapshot(indoor_units=[idu]))
+    sensors = [
+        QuiltIDUBinarySensor(coordinator, idu.id, _idu_desc(key))
+        for key in ("presence", "occupied", "online")
+    ]
+    freezer.tick(timedelta(minutes=6))
+    for sensor in sensors:
+        assert sensor.available
+        assert sensor.is_on is True
+    freezer.tick(timedelta(minutes=5))
+    assert not sensors[0].available
+    assert not sensors[1].available
+    assert sensors[2].is_on is False

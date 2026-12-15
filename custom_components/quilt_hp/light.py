@@ -19,7 +19,7 @@ from quilt_hp.models.enums import LedAnimation
 
 from .coordinator import QuiltCoordinator
 from .entity import QuiltIDUEntity, async_setup_dynamic_entities
-from .utils import normalize_float
+from .utils import is_device_online, normalize_float
 
 if TYPE_CHECKING:
     from . import QuiltConfigEntry
@@ -91,7 +91,7 @@ class QuiltLightEntity(QuiltIDUEntity, LightEntity):
     @property
     @override
     def is_on(self) -> bool:
-        return self._idu.led_on
+        return is_device_online(self._idu) and self._idu.controls.light_on
 
     @property
     @override
@@ -129,14 +129,14 @@ class QuiltLightEntity(QuiltIDUEntity, LightEntity):
         # The device may report led_state OFF while retaining a nonzero
         # brightness, so key the restore on the actual on/off state.
         target_brightness = brightness_pct
-        if target_brightness is None and not self._idu.led_on:
+        if target_brightness is None and not self.is_on:
             target_brightness = 1.0
 
         # A zero color code renders no light regardless of brightness, so when
         # turning the LED on without an explicit color, fall back to white.
         if (
             color_code is None
-            and not self._idu.led_on
+            and not self.is_on
             and self._idu.controls.led_color_code == 0
         ):
             color_code = _encode_rgbw(255, 255, 255, 255)

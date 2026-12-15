@@ -8,6 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .coordinator import QuiltCoordinator
+from .utils import is_device_online
 
 
 async def async_get_config_entry_diagnostics(
@@ -40,7 +41,7 @@ async def async_get_config_entry_diagnostics(
         idu_info.append(
             {
                 "id": idu.id[:8] + "…",
-                "is_online": idu.is_online,
+                "is_online": is_device_online(idu),
                 "fan_speed": str(idu.controls.fan_speed),
                 "has_qsm": idu.qsm_id is not None,
                 "test_mode": idu.effective_test_mode.name,
@@ -64,13 +65,15 @@ async def async_get_config_entry_diagnostics(
         ctrl_info.append(
             {
                 "id": ctrl.id[:8] + "…",
-                "is_online": ctrl.is_online,
+                "is_online": is_device_online(ctrl),
                 "firmware_version": ctrl.firmware_version,
                 "uses_dial_temperature": ctrl.uses_dial_temperature,
                 "view_state": ctrl.view_state.name,
                 # Unknown while offline: an offline Dial reports no readings.
                 "has_humidity_sensor": (
-                    ctrl.humidity_percent is not None if ctrl.is_online else None
+                    ctrl.humidity_percent is not None
+                    if is_device_online(ctrl)
+                    else None
                 ),
             }
         )

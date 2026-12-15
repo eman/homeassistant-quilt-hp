@@ -442,3 +442,23 @@ async def test_dynamic_entities_adds_only_new_keys_on_update(hass) -> None:
         listener()
     assert len(added) == 2
     assert len(added[1]) == 1
+
+
+async def test_device_availability_uses_eleven_minute_window(hass, freezer) -> None:
+    """Both device types tolerate missed updates and recover on fresh data."""
+    idu = make_idu()
+    ctrl = make_controller()
+    coordinator = make_mock_coordinator(
+        hass, make_snapshot(indoor_units=[idu], controllers=[ctrl])
+    )
+    entities = (
+        QuiltIDUEntity(coordinator, idu.id),
+        QuiltControllerEntity(coordinator, ctrl.id),
+    )
+    freezer.tick(timedelta(minutes=10, seconds=59))
+    assert all(entity.available for entity in entities)
+    freezer.tick(timedelta(seconds=1))
+    assert all(not entity.available for entity in entities)
+    idu.state.updated_at = datetime.now(tz=UTC)
+    ctrl.state_updated_at = datetime.now(tz=UTC)
+    assert all(entity.available for entity in entities)

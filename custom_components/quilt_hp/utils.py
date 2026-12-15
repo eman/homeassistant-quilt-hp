@@ -2,7 +2,32 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import math
+
+from homeassistant.util import dt as dt_util
+
+from quilt_hp.models.controller import Controller
+from quilt_hp.models.indoor_unit import IndoorUnit
+
+DEVICE_FRESHNESS_TIMEOUT = timedelta(minutes=11)
+
+
+def is_device_online(device: IndoorUnit | Controller) -> bool:
+    """Keep devices available for 11 minutes after their last state report.
+
+    Missing timestamps remain offline. This tolerance is independent of the
+    polling interval and the library's shorter online detection window.
+    """
+    timestamp = (
+        device.state.updated_at
+        if isinstance(device, IndoorUnit)
+        else device.state_updated_at
+    )
+    return (
+        timestamp is not None
+        and dt_util.utcnow() - timestamp < DEVICE_FRESHNESS_TIMEOUT
+    )
 
 
 def normalize_float(value: float | None) -> float | None:

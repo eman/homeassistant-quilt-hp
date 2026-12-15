@@ -27,6 +27,7 @@ from quilt_hp.models.indoor_unit import IndoorUnit
 
 from .coordinator import QuiltCoordinator
 from .entity import QuiltIDUEntity, async_setup_dynamic_entities
+from .utils import is_device_online
 
 if TYPE_CHECKING:
     from . import QuiltConfigEntry
@@ -101,7 +102,7 @@ class QuiltIDUButton(QuiltIDUEntity, ButtonEntity):
 
     @override
     def _model_available(self, idu: IndoorUnit) -> bool:
-        return idu.is_online and self.entity_description.available_fn(
+        return is_device_online(idu) and self.entity_description.available_fn(
             self.coordinator, idu
         )
 

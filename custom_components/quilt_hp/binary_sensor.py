@@ -44,6 +44,7 @@ from .entity import (
     QuiltIDUEntity,
     async_setup_dynamic_entities,
 )
+from .utils import is_device_online
 
 if TYPE_CHECKING:
     from . import QuiltConfigEntry
@@ -57,7 +58,7 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class IDUBinarySensorDescription(BinarySensorEntityDescription):
     value_fn: Callable[[IndoorUnit], bool | None] = lambda _: None
-    available_fn: Callable[[IndoorUnit], bool] = lambda idu: idu.is_online
+    available_fn: Callable[[IndoorUnit], bool] = lambda idu: is_device_online(idu)
 
 
 def _radar_channel_presence(presence_val: Presence | None) -> bool | None:
@@ -73,6 +74,18 @@ def _radar_channel_presence(presence_val: Presence | None) -> bool | None:
     return None
 
 
+def _idu_presence(idu: IndoorUnit) -> bool | None:
+    """Read radar presence using the integration's freshness window."""
+    if not is_device_online(idu) or idu.presence is None:
+        return None
+    channels = (idu.presence.sensor0_presence, idu.presence.sensor1_presence)
+    if Presence.DETECTED in channels:
+        return True
+    if Presence.UNDETECTED in channels:
+        return False
+    return None
+
+
 IDU_BINARY_SENSOR_DESCRIPTIONS: tuple[IDUBinarySensorDescription, ...] = (
     IDUBinarySensorDescription(
         # Key kept as "presence" so existing entities/history carry over;
@@ -81,7 +94,7 @@ IDU_BINARY_SENSOR_DESCRIPTIONS: tuple[IDUBinarySensorDescription, ...] = (
         key="presence",
         translation_key="presence",
         device_class=BinarySensorDeviceClass.OCCUPANCY,
-        value_fn=lambda idu: idu.presence_detected,
+        value_fn=lambda idu: _idu_presence(idu),
     ),
     IDUBinarySensorDescription(
         key="occupied",
@@ -89,8 +102,8 @@ IDU_BINARY_SENSOR_DESCRIPTIONS: tuple[IDUBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.OCCUPANCY,
         value_fn=lambda idu: (
             None
-            if (s := idu.effective_occupancy_state) is None
-            else s == OccupancyState.DETECTED
+            if not is_device_online(idu) or idu.occupancy is None
+            else idu.occupancy.occupancy_state == OccupancyState.DETECTED
         ),
     ),
     IDUBinarySensorDescription(
@@ -138,7 +151,7 @@ IDU_BINARY_SENSOR_DESCRIPTIONS: tuple[IDUBinarySensorDescription, ...] = (
         translation_key="online",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda idu: idu.is_online,
+        value_fn=lambda idu: is_device_online(idu),
         available_fn=lambda _: True,
         entity_registry_enabled_default=False,
     ),
@@ -161,14 +174,14 @@ CONTROLLER_BINARY_SENSOR_DESCRIPTIONS: tuple[ControllerBinarySensorDescription, 
         translation_key="presence",
         device_class=BinarySensorDeviceClass.OCCUPANCY,
         value_fn=lambda ctrl: ctrl.presence_detected,
-        available_fn=lambda ctrl: ctrl.is_online,
+        available_fn=lambda ctrl: is_device_online(ctrl),
     ),
     ControllerBinarySensorDescription(
         key="display",
         translation_key="display",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda ctrl: ctrl.display_on,
-        available_fn=lambda ctrl: ctrl.is_online,
+        available_fn=lambda ctrl: is_device_online(ctrl),
         entity_registry_enabled_default=False,
     ),
     ControllerBinarySensorDescription(
@@ -176,7 +189,7 @@ CONTROLLER_BINARY_SENSOR_DESCRIPTIONS: tuple[ControllerBinarySensorDescription, 
         translation_key="online",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda ctrl: ctrl.is_online,
+        value_fn=lambda ctrl: is_device_online(ctrl),
         entity_registry_enabled_default=False,
     ),
 )

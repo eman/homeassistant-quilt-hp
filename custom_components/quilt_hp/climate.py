@@ -33,7 +33,7 @@ from quilt_hp.models.space import Space
 from .const import DOMAIN
 from .coordinator import QuiltCoordinator
 from .entity import QuiltEntity, async_setup_dynamic_entities, idu_device_info
-from .utils import normalize_float
+from .utils import is_device_online, normalize_float
 
 if TYPE_CHECKING:
     from . import QuiltConfigEntry
@@ -146,7 +146,7 @@ class QuiltClimateEntity(QuiltEntity, ClimateEntity):
             super().available
             and self._space_id in self.coordinator.spaces_by_id
             and idu is not None
-            and idu.is_online
+            and is_device_online(idu)
         )
 
     @property

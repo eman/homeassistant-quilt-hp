@@ -25,6 +25,7 @@ from quilt_hp.models.system import SystemSnapshot
 
 from custom_components.quilt_hp.const import DOMAIN
 from custom_components.quilt_hp.coordinator import SELF_TEST_PENDING_S, QuiltCoordinator
+from custom_components.quilt_hp.entity import QuiltIDUEntity
 
 from .conftest import (
     get_stream_callback,
@@ -768,6 +769,56 @@ async def test_poll_recovery_marks_available_again(
     result = await coordinator._async_update_data()
     assert result is new_snapshot
     assert coordinator._was_available
+
+
+async def test_failed_refresh_retries_promptly_and_restores_availability(
+    hass: HomeAssistant, mock_client, freezer
+) -> None:
+    """A failed reconnect fetch must recover before the five-minute poll."""
+    client, stream = mock_client
+    entry = make_entry_mock(hass)
+    entry.pref_disable_polling = False
+    coordinator = QuiltCoordinator(hass, entry, "user@example.com")
+    await coordinator.async_setup()
+    entity = QuiltIDUEntity(coordinator, "idu-001")
+    unsub = coordinator.async_add_listener(lambda: None)
+    on_connected = get_stream_callback(stream, "on_connected")
+    on_connected()
+    client.get_snapshot.reset_mock()
+    client.get_snapshot.side_effect = QuiltError("connection reset")
+
+    try:
+        on_connected()
+        await hass.async_block_till_done()
+        assert not entity.available
+        assert client.get_snapshot.await_count == 1
+
+        # A continuing outage must also retry promptly.
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert client.get_snapshot.await_count == 2
+        assert not entity.available
+
+        client.get_snapshot.side_effect = None
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert client.get_snapshot.await_count == 3
+        assert entity.available
+
+        # Recovery returns to the configured interval, avoiding fast polling.
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert client.get_snapshot.await_count == 3
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert client.get_snapshot.await_count == 4
+    finally:
+        unsub()
+        await coordinator.async_shutdown()
 
 
 async def test_poll_auth_failure_propagates_config_entry_auth_failed(
