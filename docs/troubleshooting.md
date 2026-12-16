@@ -29,9 +29,10 @@ connection and look for `NotifierStream` errors in the [debug log](#debug-loggin
 ### Entities show as "Unavailable"
 
 - **Device offline:** check that the indoor unit has power and Wi-Fi. A Dial counts as
-  offline, and its entities as unavailable, when it hasn't reported for 5 minutes, the
-  same rule the Quilt app uses. Its **Use Dial temperature** switch stays available, so
-  you can still switch the room away from it.
+  offline, and its entities as unavailable, when it hasn't reported for 11 minutes. An
+  idle system reports only every 5 minutes, so this allows for one missed report. Its
+  **Use Dial temperature** switch stays available, so you can still switch the room away
+  from it.
 - **Just set up:** allow 1–2 minutes for devices to come online.
 - **Cloud connection:** check that the Quilt app works on your phone.
 - **Still unavailable:** reload the integration from **Devices & services**.

@@ -738,6 +738,10 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self._apply_pending_deletions(snapshot, deletion_seq)
         self._subscribe_new_topics(snapshot)
         await self._async_update_energy()
+        # Device reports streamed in during the energy fetch went into self.data,
+        # which this snapshot is about to replace. The next may be 5 minutes away.
+        if self.data is not None:  # pyright: ignore[reportUnnecessaryComparison]
+            snapshot.keep_newer_reports(self.data)
         self._last_full_fetch = dt_util.utcnow()
         # HA assigns self.data directly from the return value, bypassing
         # async_set_updated_data — rebuild the entity lookups here.

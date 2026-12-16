@@ -740,6 +740,32 @@ async def test_poll_rebuilds_indexes(hass: HomeAssistant, mock_client) -> None:
     assert coordinator.first_idu_id_by_space_id == {"space-002": "idu-002"}
 
 
+async def test_poll_keeps_report_streamed_during_energy_fetch(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A report that arrives while the poll fetches energy must survive it."""
+    client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    client.get_snapshot.return_value = make_snapshot()
+    streamed = make_idu()
+    streamed.state.ambient_temperature_c = 25.0
+
+    async def _get_energy(*_args: object, **_kwargs: object) -> list[object]:
+        get_stream_callback(stream, "on_indoor_unit_update")(streamed)
+        return []
+
+    client.get_energy = AsyncMock(side_effect=_get_energy)
+    coordinator._energy_last_attempt = None  # make the energy fetch due
+
+    result = await coordinator._async_update_data()
+
+    client.get_energy.assert_awaited_once()
+    assert result.indoor_units[0].state.ambient_temperature_c == 25.0
+    assert coordinator.idu_by_id["idu-001"] is result.indoor_units[0]
+
+
 async def test_poll_failure_raises_update_failed(
     hass: HomeAssistant, mock_client
 ) -> None:
