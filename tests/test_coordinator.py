@@ -766,6 +766,32 @@ async def test_poll_keeps_report_streamed_during_energy_fetch(
     assert coordinator.idu_by_id["idu-001"] is result.indoor_units[0]
 
 
+async def test_poll_keeps_offline_dial_returning_during_energy_fetch(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A Dial the poll saw as offline comes back while energy is fetched."""
+    client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    offline = _dial_update(with_state=True)
+    client.get_snapshot.return_value = make_snapshot(controllers=[offline])
+
+    async def _get_energy(*_args: object, **_kwargs: object) -> list[object]:
+        assert coordinator.ctrl_by_id["ctrl-001"].is_online is False
+        get_stream_callback(stream, "on_controller_update")(make_controller())
+        return []
+
+    client.get_energy = AsyncMock(side_effect=_get_energy)
+    coordinator._energy_last_attempt = None  # make the energy fetch due
+
+    result = await coordinator._async_update_data()
+
+    client.get_energy.assert_awaited_once()
+    assert result.controllers[0].is_online is True
+    assert coordinator.ctrl_by_id["ctrl-001"].is_online is True
+
+
 async def test_poll_failure_raises_update_failed(
     hass: HomeAssistant, mock_client
 ) -> None:
