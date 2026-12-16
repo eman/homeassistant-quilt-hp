@@ -40,7 +40,7 @@ from .const import (
     DOMAIN,
     ENERGY_UPDATE_INTERVAL_MINUTES,
 )
-from .registry import async_remove_deleted
+from .registry import async_is_registered, async_remove_deleted
 from .token_store import get_token_store
 
 _LOGGER = logging.getLogger(__name__)
@@ -465,12 +465,18 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         another room may be deleted from one room and created in the other).
 
         A poll may have dropped the object already, before this event arrived.
-        Its device is still registered then, so the fetch is needed all the same.
+        If its device is still registered, the fetch is needed all the same.
         """
         if not self.data:
             return
         removed = self.data.remove(kind, entity_id)
-        if not removed and (kind, entity_id) in self._pending_deletions:
+        if not removed and (
+            (kind, entity_id) in self._pending_deletions
+            or self.config_entry is None
+            or not async_is_registered(
+                self.hass, self.config_entry.entry_id, kind, entity_id
+            )
+        ):
             return
         _LOGGER.debug("Quilt %s %s was deleted", kind, entity_id)
         self._deletion_seq += 1
@@ -715,10 +721,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
     async def _async_update_data(self) -> SystemSnapshot:
         deletion_seq = self._deletion_seq
         try:
-            self._client.invalidate_snapshot()
-            snapshot = await self._with_auth_retry(
-                lambda: self._client.get_snapshot(system_id=self._system_id)
-            )
+            snapshot = await self._async_fetch_snapshot()
 
             # Log once when connection is restored
             if not self._was_available:
@@ -753,6 +756,32 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self.data: SystemSnapshot = snapshot
         await self._async_update_energy()
         return self.data
+
+    async def _async_fetch_snapshot(self) -> SystemSnapshot:
+        """Fetch a full snapshot, again if a Dial came back online meanwhile.
+
+        A Dial without a state is offline, and that overrides earlier reports. If
+        the Dial reported during the fetch, its offline state may be outdated.
+        """
+        before = self._dial_report_times()
+        self._client.invalidate_snapshot()
+        snapshot = await self._with_auth_retry(
+            lambda: self._client.get_snapshot(system_id=self._system_id)
+        )
+        after = self._dial_report_times()
+        if any(
+            ctrl.state_updated_at is None
+            and after.get(ctrl.id) not in (None, before.get(ctrl.id))
+            for ctrl in snapshot.controllers
+        ):
+            self._client.invalidate_snapshot()
+            snapshot = await self._with_auth_retry(
+                lambda: self._client.get_snapshot(system_id=self._system_id)
+            )
+        return snapshot
+
+    def _dial_report_times(self) -> dict[str, datetime | None]:
+        return {c.id: c.state_updated_at for c in self.ctrl_by_id.values()}
 
     def _apply_pending_deletions(
         self, snapshot: SystemSnapshot, deletion_seq: int

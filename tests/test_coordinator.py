@@ -792,6 +792,36 @@ async def test_poll_keeps_offline_dial_returning_during_energy_fetch(
     assert coordinator.ctrl_by_id["ctrl-001"].is_online is True
 
 
+@pytest.mark.parametrize(("reports_during_fetch", "fetches"), [(True, 2), (False, 1)])
+async def test_poll_refetches_when_offline_dial_reports_during_fetch(
+    hass: HomeAssistant, mock_client, reports_during_fetch, fetches
+) -> None:
+    """An offline state fetched just before a Dial came back is not published."""
+    client, stream = mock_client
+    offline = _dial_update(with_state=True)
+    client.get_snapshot = AsyncMock(return_value=make_snapshot(controllers=[offline]))
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    calls = 0
+
+    async def _get_snapshot(**_kwargs: object) -> SystemSnapshot:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return make_snapshot(controllers=[make_controller()])
+        if reports_during_fetch:
+            get_stream_callback(stream, "on_controller_update")(make_controller())
+        return make_snapshot(controllers=[_dial_update(with_state=True)])
+
+    client.get_snapshot = AsyncMock(side_effect=_get_snapshot)
+
+    result = await coordinator._async_update_data()
+
+    assert calls == fetches
+    assert result.controllers[0].is_online is reports_during_fetch
+
+
 async def test_poll_failure_raises_update_failed(
     hass: HomeAssistant, mock_client
 ) -> None:
@@ -1173,6 +1203,10 @@ async def test_deletion_after_poll_dropped_object_removes_device(
     client.get_energy.assert_awaited_once()
     assert client.get_snapshot.await_count == 2  # the poll and one confirmation
     assert dr.async_get(hass).async_get(deleted_id) is None
+
+    on_delete("controller", "ctrl-002")  # replayed after the confirmation
+    await hass.async_block_till_done()
+    assert client.get_snapshot.await_count == 2
 
 
 async def test_deleted_object_entities_go_unavailable(

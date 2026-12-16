@@ -66,6 +66,27 @@ def async_remove_stale_devices(
 
 
 @callback
+def async_is_registered(
+    hass: HomeAssistant, entry_id: str, kind: str, object_id: str
+) -> bool:
+    """Return True if an object still has a device (or, for a space, entities)."""
+    if kind == "space":
+        return any(
+            _is_space_entity(entity.unique_id) and object_id in entity.unique_id
+            for entity in er.async_entries_for_config_entry(
+                er.async_get(hass), entry_id
+            )
+        )
+    prefix = DEVICE_PREFIX_BY_KIND.get(kind)
+    return prefix is not None and (
+        dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, f"{prefix}{object_id}"), entry_id
+        )
+        is not None
+    )
+
+
+@callback
 def async_remove_deleted(
     hass: HomeAssistant, entry_id: str, kind: str, object_id: str
 ) -> None:
