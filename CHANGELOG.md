@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed
+- Entities no longer briefly go unavailable every few minutes while the system is
+  idle. An idle system reports only every 5 minutes, which was also the cutoff for
+  treating a device as offline. Indoor units and Dials now count as offline after 11
+  minutes without a report.
+- A poll or a late update no longer replaces a device's latest readings with older ones.
+
+### Changed
+- Requires `quilt-hp-python>=0.7.1,<0.8`, which has these fixes.
+
 ## [6.3.0] - 2026-12-14
 
 ### Fixed

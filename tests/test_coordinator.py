@@ -25,6 +25,7 @@ from quilt_hp.models.system import SystemSnapshot
 
 from custom_components.quilt_hp.const import DOMAIN
 from custom_components.quilt_hp.coordinator import SELF_TEST_PENDING_S, QuiltCoordinator
+from custom_components.quilt_hp.registry import async_remove_deleted
 
 from .conftest import (
     get_stream_callback,
@@ -740,6 +741,147 @@ async def test_poll_rebuilds_indexes(hass: HomeAssistant, mock_client) -> None:
     assert coordinator.first_idu_id_by_space_id == {"space-002": "idu-002"}
 
 
+async def test_poll_keeps_report_streamed_during_energy_fetch(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A report that arrives while the poll fetches energy must survive it."""
+    client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    client.get_snapshot.return_value = make_snapshot()
+    streamed = make_idu()
+    streamed.state.ambient_temperature_c = 25.0
+
+    async def _get_energy(*_args: object, **_kwargs: object) -> list[object]:
+        get_stream_callback(stream, "on_indoor_unit_update")(streamed)
+        return []
+
+    client.get_energy = AsyncMock(side_effect=_get_energy)
+    coordinator._energy_last_attempt = None  # make the energy fetch due
+
+    result = await coordinator._async_update_data()
+
+    client.get_energy.assert_awaited_once()
+    assert result.indoor_units[0].state.ambient_temperature_c == 25.0
+    assert coordinator.idu_by_id["idu-001"] is result.indoor_units[0]
+
+
+async def test_poll_keeps_offline_dial_returning_during_energy_fetch(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A Dial the poll saw as offline comes back while energy is fetched."""
+    client, stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    offline = _dial_update(with_state=True)
+    client.get_snapshot.return_value = make_snapshot(controllers=[offline])
+
+    async def _get_energy(*_args: object, **_kwargs: object) -> list[object]:
+        assert coordinator.ctrl_by_id["ctrl-001"].is_online is False
+        get_stream_callback(stream, "on_controller_update")(make_controller())
+        return []
+
+    client.get_energy = AsyncMock(side_effect=_get_energy)
+    coordinator._energy_last_attempt = None  # make the energy fetch due
+
+    result = await coordinator._async_update_data()
+
+    client.get_energy.assert_awaited_once()
+    assert result.controllers[0].is_online is True
+    assert coordinator.ctrl_by_id["ctrl-001"].is_online is True
+
+
+@pytest.mark.parametrize("reports_during_fetch", [True, False])
+async def test_poll_keeps_devices_that_report_during_fetch(
+    hass: HomeAssistant, mock_client, reports_during_fetch
+) -> None:
+    """An offline state fetched just before a device came back is not published."""
+    client, stream = mock_client
+
+    def _offline(brightness: float = 0.8) -> SystemSnapshot:
+        return make_snapshot(
+            indoor_units=[make_idu(online=False, led_brightness=brightness)],
+            controllers=[_dial_update(with_state=True)],
+        )
+
+    client.get_snapshot = AsyncMock(return_value=_offline())
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    async def _get_snapshot(**_kwargs: object) -> SystemSnapshot:
+        if reports_during_fetch:
+            get_stream_callback(stream, "on_indoor_unit_update")(make_idu())
+            get_stream_callback(stream, "on_controller_update")(make_controller())
+        return _offline(brightness=0.3)
+
+    client.get_snapshot = AsyncMock(side_effect=_get_snapshot)
+
+    result = await coordinator._async_update_data()
+
+    client.get_snapshot.assert_awaited_once()
+    idu, dial = result.indoor_units[0], result.controllers[0]
+    assert idu.is_online is reports_during_fetch
+    assert dial.is_online is reports_during_fetch
+    assert idu.controls.led_brightness == 0.3  # settings come from the poll
+    if reports_during_fetch:
+        assert idu.state.ambient_temperature_c == 21.5
+        assert dial.ambient_temperature_c == 22.0
+
+
+async def test_poll_ignores_reports_from_before_an_auth_retry(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """Only a report during the fetch that succeeded outranks its offline state."""
+    client, stream = mock_client
+    offline = make_snapshot(indoor_units=[make_idu(online=False)])
+    client.get_snapshot = AsyncMock(return_value=offline)
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    async def _login(*_args: object, **_kwargs: object) -> None:
+        get_stream_callback(stream, "on_indoor_unit_update")(make_idu())
+
+    client.login = AsyncMock(side_effect=_login)
+    client.get_snapshot = AsyncMock(
+        side_effect=[
+            QuiltAuthError("expired"),
+            make_snapshot(indoor_units=[make_idu(online=False)]),
+        ]
+    )
+
+    result = await coordinator._async_update_data()
+
+    client.login.assert_awaited_once()
+    assert result.indoor_units[0].is_online is False
+
+
+async def test_poll_keeps_device_offline_if_last_report_predates_fetch(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A device that went offline since its last report is shown as offline."""
+    client, _stream = mock_client
+    client.get_snapshot = AsyncMock(
+        return_value=make_snapshot(
+            indoor_units=[make_idu()], controllers=[make_controller()]
+        )
+    )
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+    client.get_snapshot = AsyncMock(
+        return_value=make_snapshot(
+            indoor_units=[make_idu(online=False)],
+            controllers=[_dial_update(with_state=True)],
+        )
+    )
+
+    result = await coordinator._async_update_data()
+
+    assert result.indoor_units[0].is_online is False
+    assert result.controllers[0].is_online is False
+
+
 async def test_poll_failure_raises_update_failed(
     hass: HomeAssistant, mock_client
 ) -> None:
@@ -1089,6 +1231,71 @@ async def test_confirmed_deletion_removes_device(
     registry = dr.async_get(hass)
     assert registry.async_get(deleted_id) is None
     assert registry.async_get(kept_id) is not None
+
+
+async def test_deletion_after_poll_dropped_object_removes_device(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """The delete event arrives once the poll's snapshot already lacks the Dial."""
+    client, stream = mock_client
+    client.get_snapshot = AsyncMock(return_value=_two_dials())
+    entry = _registered_entry(hass)
+    coordinator = QuiltCoordinator(hass, entry, "user@example.com")
+    await coordinator.async_setup()
+    deleted_id = register_device(hass, entry, "c_ctrl-002")
+    on_delete = get_stream_callback(stream, "on_delete")
+
+    client.get_snapshot = AsyncMock(
+        side_effect=lambda **_: make_snapshot(controllers=[make_controller()])
+    )
+
+    async def _get_energy(*_args: object, **_kwargs: object) -> list[object]:
+        on_delete("controller", "ctrl-002")
+        on_delete("controller", "ctrl-002")  # a repeat needs no second fetch
+        return []
+
+    client.get_energy = AsyncMock(side_effect=_get_energy)
+    coordinator._energy_last_attempt = None  # make the energy fetch due
+
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    client.get_energy.assert_awaited_once()
+    assert client.get_snapshot.await_count == 2  # the poll and one confirmation
+    assert dr.async_get(hass).async_get(deleted_id) is None
+
+    on_delete("controller", "ctrl-002")  # replayed after the confirmation
+    await hass.async_block_till_done()
+    assert client.get_snapshot.await_count == 2
+
+
+@pytest.mark.parametrize("deleted_id", ["", "space-1"])
+async def test_deleting_unknown_room_keeps_other_rooms_entities(
+    hass: HomeAssistant, mock_client, deleted_id
+) -> None:
+    """An empty ID, or one contained in another room's ID, matches nothing else."""
+    client, stream = mock_client
+    entry = _registered_entry(hass)
+    coordinator = QuiltCoordinator(hass, entry, "user@example.com")
+    await coordinator.async_setup()
+    registry = er.async_get(hass)
+    kept = [
+        registry.async_get_or_create(
+            domain, DOMAIN, unique_id, config_entry=entry
+        ).entity_id
+        for domain, unique_id in (
+            ("climate", "quilt_space_climate_space-10"),
+            ("sensor", "quilt_space_space-10_energy_today"),
+        )
+    ]
+    client.get_snapshot = AsyncMock(side_effect=lambda **_: make_snapshot())
+
+    get_stream_callback(stream, "on_delete")("space", deleted_id)
+    await hass.async_block_till_done()
+    async_remove_deleted(hass, entry.entry_id, "space", deleted_id)
+
+    client.get_snapshot.assert_not_awaited()
+    assert all(registry.async_get(entity_id) for entity_id in kept)
 
 
 async def test_deleted_object_entities_go_unavailable(

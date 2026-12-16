@@ -765,10 +765,10 @@ def test_controller_illuminance_enabled_in_whole_lux(hass) -> None:
     assert sensor.native_value == 1
 
 
-def test_controller_sensor_unavailable_after_five_minutes_silence(
+def test_controller_sensor_unavailable_after_eleven_minutes_silence(
     hass, freezer
 ) -> None:
-    """A Dial that stops reporting goes offline after 5 minutes."""
+    """A Dial that stops reporting goes offline after 11 minutes."""
     from datetime import timedelta
 
     coordinator = make_mock_coordinator(
@@ -777,7 +777,7 @@ def test_controller_sensor_unavailable_after_five_minutes_silence(
     sensor = _ctrl_sensor(coordinator, "ambient_temperature")
     assert sensor.available is True
 
-    freezer.tick(timedelta(minutes=4, seconds=59))
+    freezer.tick(timedelta(minutes=10, seconds=59))
     assert sensor.available is True
     freezer.tick(timedelta(seconds=2))
     assert sensor.available is False

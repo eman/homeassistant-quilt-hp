@@ -40,7 +40,7 @@ from .const import (
     DOMAIN,
     ENERGY_UPDATE_INTERVAL_MINUTES,
 )
-from .registry import async_remove_deleted
+from .registry import async_is_registered, async_remove_deleted
 from .token_store import get_token_store
 
 _LOGGER = logging.getLogger(__name__)
@@ -463,13 +463,26 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         isn't: ``remove`` tombstones the object in the current snapshot, which
         would also swallow its re-creation when it moves (e.g. a Dial moved to
         another room may be deleted from one room and created in the other).
+
+        A poll may have dropped the object already, before this event arrived.
+        If its device is still registered, the fetch is needed all the same.
         """
-        if not (self.data and self.data.remove(kind, entity_id)):
+        if not self.data:
+            return
+        removed = self.data.remove(kind, entity_id)
+        if not removed and (
+            (kind, entity_id) in self._pending_deletions
+            or self.config_entry is None
+            or not async_is_registered(
+                self.hass, self.config_entry.entry_id, kind, entity_id
+            )
+        ):
             return
         _LOGGER.debug("Quilt %s %s was deleted", kind, entity_id)
         self._deletion_seq += 1
         self._pending_deletions[(kind, entity_id)] = self._deletion_seq
-        self.async_set_updated_data(self.data)
+        if removed:
+            self.async_set_updated_data(self.data)
         if self.config_entry is not None:
             self.config_entry.async_create_background_task(
                 self.hass,
@@ -708,10 +721,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
     async def _async_update_data(self) -> SystemSnapshot:
         deletion_seq = self._deletion_seq
         try:
-            self._client.invalidate_snapshot()
-            snapshot = await self._with_auth_retry(
-                lambda: self._client.get_snapshot(system_id=self._system_id)
-            )
+            snapshot = await self._with_auth_retry(self._async_fetch_snapshot)
 
             # Log once when connection is restored
             if not self._was_available:
@@ -737,11 +747,54 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
 
         self._apply_pending_deletions(snapshot, deletion_seq)
         self._subscribe_new_topics(snapshot)
-        await self._async_update_energy()
         self._last_full_fetch = dt_util.utcnow()
         # HA assigns self.data directly from the return value, bypassing
-        # async_set_updated_data — rebuild the entity lookups here.
+        # async_set_updated_data — rebuild the entity lookups here. Assign
+        # self.data now too, so that updates streamed in during the energy
+        # fetch go into this snapshot and not the one it replaces.
         self._rebuild_indexes(snapshot)
+        self.data: SystemSnapshot = snapshot
+        await self._async_update_energy()
+        return self.data
+
+    async def _async_fetch_snapshot(self) -> SystemSnapshot:
+        """Fetch a full snapshot, keeping reports streamed in meanwhile.
+
+        A device without a state timestamp is offline, and the library lets that
+        override earlier reports. If the device reported during the fetch, its
+        offline state predates the report. Dating it to the epoch lets the
+        library's merge prefer the report and still take the fetched settings.
+        """
+        idus_before = {i: u.state.updated_at for i, u in self.idu_by_id.items()}
+        dials_before = {i: c.state_updated_at for i, c in self.ctrl_by_id.items()}
+        self._client.invalidate_snapshot()
+        snapshot = await self._client.get_snapshot(system_id=self._system_id)
+        epoch = dt_util.utc_from_timestamp(0)
+        came_online = False
+        for n, idu in enumerate(snapshot.indoor_units):
+            live_idu = self.idu_by_id.get(idu.id)
+            if (
+                idu.state.updated_at is None
+                and live_idu is not None
+                and live_idu.state.updated_at not in (None, idus_before.get(idu.id))
+            ):
+                snapshot.indoor_units[n] = dataclasses.replace(
+                    idu, state=dataclasses.replace(idu.state, updated_at=epoch)
+                )
+                came_online = True
+        for n, ctrl in enumerate(snapshot.controllers):
+            live_dial = self.ctrl_by_id.get(ctrl.id)
+            if (
+                ctrl.state_updated_at is None
+                and live_dial is not None
+                and live_dial.state_updated_at not in (None, dials_before.get(ctrl.id))
+            ):
+                snapshot.controllers[n] = dataclasses.replace(
+                    ctrl, state_updated_at=epoch
+                )
+                came_online = True
+        if came_online:
+            snapshot.keep_newer_reports(self.data)
         return snapshot
 
     def _apply_pending_deletions(
