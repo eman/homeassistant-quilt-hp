@@ -39,6 +39,14 @@ def _is_space_entity(unique_id: str) -> bool:
     return unique_id.startswith("quilt_space_")
 
 
+def _belongs_to_space(unique_id: str, space_id: str) -> bool:
+    """Return True if *unique_id* is one of exactly this space's entities."""
+    return bool(space_id) and (
+        unique_id == f"quilt_space_climate_{space_id}"
+        or unique_id.startswith(f"quilt_space_{space_id}_")
+    )
+
+
 @callback
 def async_remove_stale_devices(
     hass: HomeAssistant, entry_id: str, snapshot: SystemSnapshot
@@ -72,7 +80,7 @@ def async_is_registered(
     """Return True if an object still has a device (or, for a space, entities)."""
     if kind == "space":
         return any(
-            _is_space_entity(entity.unique_id) and object_id in entity.unique_id
+            _belongs_to_space(entity.unique_id, object_id)
             for entity in er.async_entries_for_config_entry(
                 er.async_get(hass), entry_id
             )
@@ -94,7 +102,7 @@ def async_remove_deleted(
     if kind == "space":
         entity_registry = er.async_get(hass)
         for entity in er.async_entries_for_config_entry(entity_registry, entry_id):
-            if _is_space_entity(entity.unique_id) and object_id in entity.unique_id:
+            if _belongs_to_space(entity.unique_id, object_id):
                 entity_registry.async_remove(entity.entity_id)
         return
     prefix = DEVICE_PREFIX_BY_KIND.get(kind)
