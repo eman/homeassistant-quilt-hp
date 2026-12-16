@@ -758,30 +758,35 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         return self.data
 
     async def _async_fetch_snapshot(self) -> SystemSnapshot:
-        """Fetch a full snapshot, again if a Dial came back online meanwhile.
+        """Fetch a full snapshot, keeping devices that came online meanwhile.
 
-        A Dial without a state is offline, and that overrides earlier reports. If
-        the Dial reported during the fetch, its offline state may be outdated.
+        A device without a state timestamp is offline, and the library lets that
+        override earlier reports. If the device reported during the fetch, its
+        offline state predates the report, so the live device is kept instead.
         """
-        before = self._dial_report_times()
+        idus_before = {i: u.state.updated_at for i, u in self.idu_by_id.items()}
+        dials_before = {i: c.state_updated_at for i, c in self.ctrl_by_id.items()}
         self._client.invalidate_snapshot()
         snapshot = await self._with_auth_retry(
             lambda: self._client.get_snapshot(system_id=self._system_id)
         )
-        after = self._dial_report_times()
-        if any(
-            ctrl.state_updated_at is None
-            and after.get(ctrl.id) not in (None, before.get(ctrl.id))
-            for ctrl in snapshot.controllers
-        ):
-            self._client.invalidate_snapshot()
-            snapshot = await self._with_auth_retry(
-                lambda: self._client.get_snapshot(system_id=self._system_id)
-            )
+        for n, idu in enumerate(snapshot.indoor_units):
+            live_idu = self.idu_by_id.get(idu.id)
+            if (
+                idu.state.updated_at is None
+                and live_idu is not None
+                and live_idu.state.updated_at not in (None, idus_before.get(idu.id))
+            ):
+                snapshot.indoor_units[n] = live_idu
+        for n, ctrl in enumerate(snapshot.controllers):
+            live_dial = self.ctrl_by_id.get(ctrl.id)
+            if (
+                ctrl.state_updated_at is None
+                and live_dial is not None
+                and live_dial.state_updated_at not in (None, dials_before.get(ctrl.id))
+            ):
+                snapshot.controllers[n] = live_dial
         return snapshot
-
-    def _dial_report_times(self) -> dict[str, datetime | None]:
-        return {c.id: c.state_updated_at for c in self.ctrl_by_id.values()}
 
     def _apply_pending_deletions(
         self, snapshot: SystemSnapshot, deletion_seq: int
