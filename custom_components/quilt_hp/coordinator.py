@@ -463,13 +463,20 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         isn't: ``remove`` tombstones the object in the current snapshot, which
         would also swallow its re-creation when it moves (e.g. a Dial moved to
         another room may be deleted from one room and created in the other).
+
+        A poll may have dropped the object already, before this event arrived.
+        Its device is still registered then, so the fetch is needed all the same.
         """
-        if not (self.data and self.data.remove(kind, entity_id)):
+        if not self.data:
+            return
+        removed = self.data.remove(kind, entity_id)
+        if not removed and (kind, entity_id) in self._pending_deletions:
             return
         _LOGGER.debug("Quilt %s %s was deleted", kind, entity_id)
         self._deletion_seq += 1
         self._pending_deletions[(kind, entity_id)] = self._deletion_seq
-        self.async_set_updated_data(self.data)
+        if removed:
+            self.async_set_updated_data(self.data)
         if self.config_entry is not None:
             self.config_entry.async_create_background_task(
                 self.hass,

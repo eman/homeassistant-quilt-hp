@@ -1143,6 +1143,38 @@ async def test_confirmed_deletion_removes_device(
     assert registry.async_get(kept_id) is not None
 
 
+async def test_deletion_after_poll_dropped_object_removes_device(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """The delete event arrives once the poll's snapshot already lacks the Dial."""
+    client, stream = mock_client
+    client.get_snapshot = AsyncMock(return_value=_two_dials())
+    entry = _registered_entry(hass)
+    coordinator = QuiltCoordinator(hass, entry, "user@example.com")
+    await coordinator.async_setup()
+    deleted_id = register_device(hass, entry, "c_ctrl-002")
+    on_delete = get_stream_callback(stream, "on_delete")
+
+    client.get_snapshot = AsyncMock(
+        side_effect=lambda **_: make_snapshot(controllers=[make_controller()])
+    )
+
+    async def _get_energy(*_args: object, **_kwargs: object) -> list[object]:
+        on_delete("controller", "ctrl-002")
+        on_delete("controller", "ctrl-002")  # a repeat needs no second fetch
+        return []
+
+    client.get_energy = AsyncMock(side_effect=_get_energy)
+    coordinator._energy_last_attempt = None  # make the energy fetch due
+
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    client.get_energy.assert_awaited_once()
+    assert client.get_snapshot.await_count == 2  # the poll and one confirmation
+    assert dr.async_get(hass).async_get(deleted_id) is None
+
+
 async def test_deleted_object_entities_go_unavailable(
     hass: HomeAssistant, mock_client
 ) -> None:
