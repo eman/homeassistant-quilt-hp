@@ -929,6 +929,25 @@ async def test_poll_failure_raises_update_failed(
     assert not coordinator._was_available
 
 
+async def test_failed_poll_is_retried_once_soon(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """The first failure is retried in 10 s; a second one waits for the interval."""
+    client, _stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+    client.get_snapshot.side_effect = Exception("network error")
+
+    with pytest.raises(UpdateFailed) as first:
+        await coordinator._async_update_data()
+    assert first.value.retry_after == 10.0
+
+    coordinator.last_update_success = False
+    with pytest.raises(UpdateFailed) as second:
+        await coordinator._async_update_data()
+    assert second.value.retry_after is None
+
+
 async def test_poll_recovery_marks_available_again(
     hass: HomeAssistant, mock_client
 ) -> None:
