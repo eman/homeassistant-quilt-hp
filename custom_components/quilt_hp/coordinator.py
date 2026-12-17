@@ -53,43 +53,12 @@ _STREAM_RESTART_MAX_DELAY_S: float = 600.0
 # A stream must stay up this long before its restart back-off resets. Matches
 # the library's own threshold for treating a connection as healthy.
 _STREAM_HEALTHY_S: float = 30.0
-# Cognito error codes meaning "try again later", not "credentials rejected".
-# The library wraps every Cognito ClientError as QuiltAuthError, keeping the
-# original as __cause__.
-_TRANSIENT_COGNITO_CODES: frozenset[str] = frozenset(
-    {
-        "InternalErrorException",
-        "LimitExceededException",
-        "RequestTimeoutException",
-        "ServiceUnavailableException",
-        "ThrottlingException",
-        "TooManyRequestsException",
-    }
-)
-
 # Stream states in which the library's reconnect loop has exited for good.
 _STREAM_DEAD_STATES: frozenset[str] = frozenset({"stopped", "error"})
 
 # How long a requested self-test counts as running before the unit reports it.
 # The library saw a unit enter its test within 15 s of the request.
 SELF_TEST_PENDING_S: float = 60.0
-
-# Controller (Dial) readings that come from its ``state`` sub-message.
-_CONTROLLER_READINGS: tuple[str, ...] = (
-    "raw_thermistor_c",
-    "pcb_temperature_a_c",
-    "pcb_temperature_b_c",
-    "calibrated_ambient_c",
-    "screen_brightness",
-    "radar_target_detected",
-    "radar_phase_detected",
-    "ambient_light_lux",
-    "humidity_percent",
-    "power_w",
-    "main_board_temperature_c",
-    "power_board_temperature_c",
-    "accelerometer_raw",
-)
 
 
 class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
@@ -395,13 +364,23 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         _ = stream.on_outdoor_unit_update(
             self._make_stream_handler(SystemSnapshot.apply_outdoor_unit)
         )
-        _ = stream.on_controller_update(self._make_stream_handler(_apply_controller))
+        _ = stream.on_controller_update(
+            self._make_stream_handler(SystemSnapshot.apply_controller)
+        )
         _ = stream.on_qsm_update(self._make_stream_handler(SystemSnapshot.apply_qsm))
         _ = stream.on_remote_sensor_update(
             self._make_stream_handler(SystemSnapshot.apply_remote_sensor)
         )
         _ = stream.on_controller_remote_sensor_update(
             self._make_stream_handler(SystemSnapshot.apply_controller_remote_sensor)
+        )
+        # Presets drive the Away preset and the active comfort setting sensor;
+        # the location carries the schedule switch.
+        _ = stream.on_comfort_setting_update(
+            self._make_stream_handler(SystemSnapshot.apply_comfort_setting)
+        )
+        _ = stream.on_location_update(
+            self._make_stream_handler(SystemSnapshot.apply_location)
         )
         _ = stream.on_delete(self._on_stream_delete)
         _ = stream.on_error(self._on_stream_error)
@@ -790,7 +769,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
                 and live_dial.state_updated_at not in (None, dials_before.get(ctrl.id))
             ):
                 snapshot.controllers[n] = dataclasses.replace(
-                    ctrl, state_updated_at=epoch
+                    ctrl, state_updated_at=epoch, state_empty=False
                 )
                 came_online = True
         if came_online:
@@ -865,7 +844,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         try:
             await self._client.login()
         except QuiltError as auth_err:
-            if _is_transient_auth_failure(auth_err):
+            if not isinstance(auth_err, QuiltAuthError):
                 # Throttling or a Cognito/network outage says nothing about
                 # the credentials: let the caller fail and retry later
                 # instead of forcing the user through reauth.
@@ -890,22 +869,6 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             ) from err
 
 
-def _is_transient_auth_failure(err: QuiltError) -> bool:
-    """Return True if a failed login does not mean the credentials are bad.
-
-    Only a ``QuiltAuthError`` can reject credentials, and only when Cognito's
-    error code is not a known transient one. Anything unrecognised is treated
-    as a rejection, which at worst asks the user to reauthenticate.
-    """
-    if not isinstance(err, QuiltAuthError):
-        return True
-    response = getattr(err.__cause__, "response", None)
-    if not isinstance(response, dict):
-        return False
-    code = response.get("Error", {}).get("Code")
-    return code in _TRANSIENT_COGNITO_CODES
-
-
 def _snapshot_has(snapshot: SystemSnapshot, kind: str, object_id: str) -> bool:
     """Return True if *snapshot* holds the stream object *kind*/*object_id*."""
     items: list[Any] = getattr(snapshot, _SNAPSHOT_ATTR_BY_KIND.get(kind, ""), [])
@@ -922,28 +885,8 @@ _SNAPSHOT_ATTR_BY_KIND: dict[str, str] = {
     "remote_sensor": "remote_sensors",
     "controller_remote_sensor": "controller_remote_sensors",
     "software_update_info": "software_update_infos",
+    "comfort_setting": "comfort_settings",
+    "schedule_day": "schedule_days",
+    "schedule_week": "schedule_weeks",
+    "location": "locations",
 }
-
-
-def _apply_controller(snapshot: SystemSnapshot, ctrl: Controller) -> Controller:
-    """Merge a stream-updated Dial, treating an empty ``state`` as offline.
-
-    The server sends an offline Dial with an empty ``state``: no timestamp,
-    and zeros for every reading. ``apply_controller`` keeps the previous
-    timestamp when the new one is missing, so the Dial would stay online for
-    up to 5 minutes reporting 0 °C. Clear the readings and the timestamp
-    instead, so it goes offline at once, as it would after a full fetch.
-    """
-    # The library parses ``screen_brightness`` as None only when ``state``
-    # was absent from the update, as it is in a sparse diff.
-    if ctrl.state_updated_at is not None or ctrl.screen_brightness is None:
-        return snapshot.apply_controller(ctrl)
-    cleared: dict[str, Any] = dict.fromkeys(_CONTROLLER_READINGS)
-    offline = dataclasses.replace(
-        snapshot.apply_controller(ctrl), state_updated_at=None, **cleared
-    )
-    # Not found when the Dial was deleted and apply_controller ignored it.
-    for i, existing in enumerate(snapshot.controllers):
-        if existing.id == offline.id:
-            snapshot.controllers[i] = offline
-    return offline

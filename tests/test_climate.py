@@ -64,6 +64,14 @@ def test_hvac_mode_off_when_standby(hass) -> None:
     assert entity.hvac_mode == HVACMode.OFF
 
 
+def test_hvac_mode_unknown_to_the_library(hass) -> None:
+    """A mode newer than the library reads as unknown, not off."""
+    space = make_space(hvac_mode=QHVACMode.UNSPECIFIED)
+    space.controls.unknown_hvac_mode = 9
+    coordinator = make_mock_coordinator(hass, make_snapshot(spaces=[space]))
+    assert _entity(coordinator).hvac_mode is None
+
+
 def test_current_temperature(coordinator) -> None:
     assert _entity(coordinator).native_current_temperature == 21.0
 

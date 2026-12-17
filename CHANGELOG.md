@@ -8,9 +8,19 @@
   treating a device as offline. Indoor units and Dials now count as offline after 11
   minutes without a report.
 - A poll or a late update no longer replaces a device's latest readings with older ones.
+- A setpoint or mode no longer jumps back to its old value when a poll overlaps the change.
+- Turning a room on from Off no longer targets 8 °C or 40 °C. It takes the setpoints of
+  the room's Active preset.
+- Changing the fan speed or louver no longer resets the light's on/off setting.
+- A mode or state that Quilt adds later no longer stops the integration from updating.
+  A room in such a mode shows its mode as unknown.
+- A request that Quilt never answers now fails after 30 seconds instead of hanging.
+- Changes to comfort presets and to the schedule switch now show up immediately, instead
+  of at the next poll.
+- A network fault while signing in shows "Unable to connect" instead of an unexpected error.
 
 ### Changed
-- Requires `quilt-hp-python>=0.7.1,<0.8`, which has these fixes.
+- Requires `quilt-hp-python>=0.7.3,<0.8`, which has these fixes.
 
 ## [6.3.0] - 2026-12-14
 

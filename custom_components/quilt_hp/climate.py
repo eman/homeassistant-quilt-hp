@@ -158,8 +158,12 @@ class QuiltClimateEntity(QuiltEntity, ClimateEntity):
 
     @property
     @override
-    def hvac_mode(self) -> HVACMode:
-        return _Q_TO_HA.get(self._space.controls.hvac_mode, HVACMode.OFF)
+    def hvac_mode(self) -> HVACMode | None:
+        controls = self._space.controls
+        if controls.unknown_hvac_mode:
+            # A mode newer than the library: unknown, not off.
+            return None
+        return _Q_TO_HA.get(controls.hvac_mode, HVACMode.OFF)
 
     @property
     @override

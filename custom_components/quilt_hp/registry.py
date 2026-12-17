@@ -19,6 +19,7 @@ DEVICE_PREFIX_BY_KIND: dict[str, str] = {
     "controller": "c_",
     "remote_sensor": "rs_",
     "controller_remote_sensor": "crs_",
+    "location": "loc_",
 }
 
 
