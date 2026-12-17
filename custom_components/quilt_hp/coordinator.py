@@ -53,8 +53,9 @@ _STREAM_RESTART_MAX_DELAY_S: float = 600.0
 # A stream must stay up this long before its restart back-off resets. Matches
 # the library's own threshold for treating a connection as healthy.
 _STREAM_HEALTHY_S: float = 30.0
-# How soon to retry a poll that failed after a successful update.
-_POLL_RETRY_DELAY_S: float = 10.0
+# Retry delay after the first failed poll; it doubles with each further failure
+# until it reaches the poll interval.
+_POLL_RETRY_INITIAL_DELAY_S: float = 10.0
 # Stream states in which the library's reconnect loop has exited for good.
 _STREAM_DEAD_STATES: frozenset[str] = frozenset({"stopped", "error"})
 
@@ -101,6 +102,7 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         # the library's own internal reconnects do not move it.
         self._stream_connected_at: float | None = None
         self._was_available: bool = True  # Track connection state for logging
+        self._poll_retry_delay: float = _POLL_RETRY_INITIAL_DELAY_S
         self._full_refresh_inflight: bool = False
         self._full_refresh_queued: bool = False
         self._last_full_fetch: datetime | None = None
@@ -716,12 +718,9 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             if self._was_available:
                 _LOGGER.warning("Quilt connection lost: %s", err)
                 self._was_available = False
-            # One failed poll makes every entity unavailable. Retry the first
-            # failure soon, in case it was a blip; after that, keep the normal
-            # interval rather than hammering Quilt through an outage.
             raise UpdateFailed(
                 f"Error fetching Quilt snapshot: {err}",
-                retry_after=_POLL_RETRY_DELAY_S if self.last_update_success else None,
+                retry_after=self._next_poll_retry_delay(),
             ) from err
 
         # A cleanly ended stream exits without any callback — detect it here
@@ -743,6 +742,22 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self.data: SystemSnapshot = snapshot
         await self._async_update_energy()
         return self.data
+
+    def _next_poll_retry_delay(self) -> float | None:
+        """Return how soon to retry a failed poll, or None for the normal interval.
+
+        One failed poll makes every entity unavailable, so retry soon: after
+        10 s, then 20, 40 and so on, up to the poll interval. Any successful
+        update, polled or streamed, starts the back-off again.
+        """
+        if self.last_update_success:
+            self._poll_retry_delay = _POLL_RETRY_INITIAL_DELAY_S
+        else:
+            self._poll_retry_delay *= 2
+        interval = self.update_interval
+        if interval is not None and self._poll_retry_delay >= interval.total_seconds():
+            return None
+        return self._poll_retry_delay
 
     async def _async_fetch_snapshot(self) -> SystemSnapshot:
         """Fetch a full snapshot, keeping reports streamed in meanwhile.

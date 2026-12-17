@@ -929,23 +929,30 @@ async def test_poll_failure_raises_update_failed(
     assert not coordinator._was_available
 
 
-async def test_failed_poll_is_retried_once_soon(
+async def test_failed_poll_retries_back_off_to_the_interval(
     hass: HomeAssistant, mock_client
 ) -> None:
-    """The first failure is retried in 10 s; a second one waits for the interval."""
+    """Retries come after 10, 20, 40… s, then at the poll interval, and reset."""
     client, _stream = mock_client
     coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
     await coordinator.async_setup()
-    client.get_snapshot.side_effect = Exception("network error")
+    coordinator.update_interval = timedelta(minutes=5)
 
-    with pytest.raises(UpdateFailed) as first:
-        await coordinator._async_update_data()
-    assert first.value.retry_after == 10.0
+    async def _delays(count: int) -> list[float | None]:
+        client.get_snapshot.side_effect = Exception("network error")
+        delays: list[float | None] = []
+        for _ in range(count):
+            with pytest.raises(UpdateFailed) as failed:
+                await coordinator._async_update_data()
+            coordinator.last_update_success = False
+            delays.append(failed.value.retry_after)
+        return delays
 
-    coordinator.last_update_success = False
-    with pytest.raises(UpdateFailed) as second:
-        await coordinator._async_update_data()
-    assert second.value.retry_after is None
+    assert await _delays(7) == [10.0, 20.0, 40.0, 80.0, 160.0, None, None]
+
+    # A streamed update succeeds: the next failure starts over.
+    coordinator.async_set_updated_data(coordinator.data)
+    assert await _delays(2) == [10.0, 20.0]
 
 
 async def test_poll_recovery_marks_available_again(
