@@ -18,7 +18,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 from quilt_hp._proto import quilt_hds_pb2
-from quilt_hp.exceptions import QuiltAuthError, QuiltError
+from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError, QuiltError
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import IndoorUnitTestMode, RemoteSensorControlMode
 from quilt_hp.models.system import SystemSnapshot
@@ -33,6 +33,7 @@ from .conftest import (
     make_controller,
     make_entry_mock,
     make_idu,
+    make_location,
     make_snapshot,
     make_space,
     register_device,
@@ -252,6 +253,37 @@ async def test_stream_delete_of_unknown_object_does_not_notify(
     unsub()
 
     assert not calls
+
+
+async def test_stream_preset_and_location_updates_reach_entities(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """Preset and location changes stream in without waiting for a poll."""
+    client, stream = mock_client
+    client.get_snapshot = AsyncMock(
+        return_value=make_snapshot(comfort_settings=[make_comfort_setting()])
+    )
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    get_stream_callback(stream, "on_comfort_setting_update")(
+        make_comfort_setting(heat_setpoint_c=19.0)
+    )
+    get_stream_callback(stream, "on_location_update")(
+        make_location(schedule_paused=True)
+    )
+
+    assert coordinator.cs_by_id["cs-001"].heating_setpoint_c == 19.0
+    assert coordinator.location_by_id["loc-001"].schedule_paused is True
+
+
+def test_deleted_kinds_match_the_library() -> None:
+    """Every kind the stream can delete is looked up in the right list."""
+    from quilt_hp.models import system
+
+    from custom_components.quilt_hp import coordinator
+
+    assert coordinator._SNAPSHOT_ATTR_BY_KIND == system._SNAPSHOT_LISTS
 
 
 # ── Stream error / reconnect handling ─────────────────────────────────────────
@@ -527,8 +559,8 @@ def _cognito_error(code: str) -> QuiltAuthError:
 @pytest.mark.parametrize(
     "login_error",
     [
-        _cognito_error("TooManyRequestsException"),
-        _cognito_error("InternalErrorException"),
+        QuiltConnectionError("Quilt sign-in service busy [TooManyRequestsException]"),
+        QuiltConnectionError("Could not reach the Quilt sign-in service"),
         QuiltError("connection reset"),
     ],
 )
@@ -574,7 +606,7 @@ async def test_restart_stream_transient_auth_failure_keeps_retrying(
 
     snapshot = client.get_snapshot.return_value
     client.get_snapshot.side_effect = [QuiltAuthError("expired"), snapshot]
-    client.login = AsyncMock(side_effect=_cognito_error("TooManyRequestsException"))
+    client.login = AsyncMock(side_effect=QuiltConnectionError("busy"))
     sleep = AsyncMock()
     with patch("custom_components.quilt_hp.coordinator.asyncio.sleep", sleep):
         await coordinator._restart_stream_with_backoff()
@@ -825,6 +857,7 @@ async def test_poll_keeps_devices_that_report_during_fetch(
     assert idu.is_online is reports_during_fetch
     assert dial.is_online is reports_during_fetch
     assert idu.controls.led_brightness == 0.3  # settings come from the poll
+    assert dial.state_empty is not reports_during_fetch
     if reports_during_fetch:
         assert idu.state.ambient_temperature_c == 21.5
         assert dial.ambient_temperature_c == 22.0

@@ -12,7 +12,7 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     start_reauth_flow,
 )
-from quilt_hp.exceptions import QuiltAuthError
+from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError
 
 from custom_components.quilt_hp.const import (
     CONF_EMAIL,
@@ -291,6 +291,27 @@ async def test_auth_error_shows_invalid_auth(hass: HomeAssistant) -> None:
 
         assert result["type"] is FlowResultType.FORM
         assert result["errors"]["base"] == "invalid_auth"
+        client.__aexit__.assert_awaited()
+
+
+async def test_connection_error_shows_cannot_connect(hass: HomeAssistant) -> None:
+    """A network fault or busy sign-in service is not a credentials problem."""
+    with patch("custom_components.quilt_hp.config_flow.QuiltClient") as mock_cls:
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.login = AsyncMock(side_effect=QuiltConnectionError("unreachable"))
+        mock_cls.return_value = client
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_EMAIL: "user@example.com"}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"]["base"] == "cannot_connect"
         client.__aexit__.assert_awaited()
 
 

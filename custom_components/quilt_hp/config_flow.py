@@ -17,7 +17,7 @@ from homeassistant.helpers.selector import (
 import voluptuous as vol
 
 from quilt_hp import QuiltClient
-from quilt_hp.exceptions import QuiltAuthError
+from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError
 
 from .const import (
     CONF_EMAIL,
@@ -148,6 +148,9 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         except QuiltAuthError:
             await self._cleanup_login()
             return False, "invalid_auth"
+        except QuiltConnectionError:
+            await self._cleanup_login()
+            return False, "cannot_connect"
         except Exception:
             _LOGGER.exception("Unexpected error initiating Quilt login")
             await self._cleanup_login()
@@ -179,6 +182,8 @@ class QuiltConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self._route_after_login()
             except QuiltAuthError:
                 errors["base"] = "invalid_auth"
+            except QuiltConnectionError:
+                errors["base"] = "cannot_connect"
             except FlowError:
                 # HA raises FlowError (e.g. AbortFlow) to signal successful
                 # completion in reauth/reconfigure contexts — let it propagate.
