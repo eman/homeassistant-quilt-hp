@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [6.3.1] - 2026-12-17
+
 ### Fixed
 - Entities no longer briefly go unavailable every few minutes while the system is
   idle. An idle system reports only every 5 minutes, which was also the cutoff for
@@ -20,7 +22,8 @@
 - A network fault while signing in shows "Unable to connect" instead of an unexpected error.
 - After a failed update, the integration retries 10 seconds later instead of leaving
   every entity unavailable until the next update. If it keeps failing, the wait
-  doubles each time, up to the normal update interval. Thanks to @c00w for finding this and for the first fix (#29).
+  doubles each time, up to the normal update interval. Thanks to @c00w for finding
+  this and for the first fix (#29).
 
 ### Changed
 - Requires `quilt-hp-python>=0.7.3,<0.8`, which has these fixes.
@@ -501,7 +504,8 @@
 - JWT token persistence via `HATokenStore` (HA `Storage` API)
 - Automatic token refresh with transparent re-login on expiry
 
-[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.0...HEAD
+[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.1...HEAD
+[6.3.1]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.0...v6.3.1
 [6.3.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.2.0...v6.3.0
 [6.2.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.1.0...v6.2.0
 [6.1.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.0.2...v6.1.0
