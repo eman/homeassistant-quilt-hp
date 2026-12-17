@@ -19,8 +19,8 @@
   of at the next poll.
 - A network fault while signing in shows "Unable to connect" instead of an unexpected error.
 - After a failed update, the integration retries 10 seconds later instead of leaving
-  every entity unavailable until the next update. Further failures wait for the
-  normal interval. Thanks to @c00w for finding this and for the first fix (#29).
+  every entity unavailable until the next update. If it keeps failing, the wait
+  doubles each time, up to the normal update interval. Thanks to @c00w for finding this and for the first fix (#29).
 
 ### Changed
 - Requires `quilt-hp-python>=0.7.3,<0.8`, which has these fixes.
