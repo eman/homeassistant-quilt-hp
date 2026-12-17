@@ -53,6 +53,8 @@ _STREAM_RESTART_MAX_DELAY_S: float = 600.0
 # A stream must stay up this long before its restart back-off resets. Matches
 # the library's own threshold for treating a connection as healthy.
 _STREAM_HEALTHY_S: float = 30.0
+# How soon to retry a poll that failed after a successful update.
+_POLL_RETRY_DELAY_S: float = 10.0
 # Stream states in which the library's reconnect loop has exited for good.
 _STREAM_DEAD_STATES: frozenset[str] = frozenset({"stopped", "error"})
 
@@ -623,8 +625,8 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         so a busy stream starves the poll entirely. Both concerns are
         handled here with cheap synchronous checks before any task is
         spawned: refresh energy when due, and force a full snapshot when
-        the last one is older than the poll interval (Locations and comfort
-        settings are not streamed).
+        the last one is older than the poll interval (schedules, energy and
+        objects added since the stream started are not streamed).
         """
         if self.config_entry is None:
             return
@@ -714,7 +716,13 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
             if self._was_available:
                 _LOGGER.warning("Quilt connection lost: %s", err)
                 self._was_available = False
-            raise UpdateFailed(f"Error fetching Quilt snapshot: {err}") from err
+            # One failed poll makes every entity unavailable. Retry the first
+            # failure soon, in case it was a blip; after that, keep the normal
+            # interval rather than hammering Quilt through an outage.
+            raise UpdateFailed(
+                f"Error fetching Quilt snapshot: {err}",
+                retry_after=_POLL_RETRY_DELAY_S if self.last_update_success else None,
+            ) from err
 
         # A cleanly ended stream exits without any callback — detect it here
         # (no pushes also means the poll timer is running) and restart it.
