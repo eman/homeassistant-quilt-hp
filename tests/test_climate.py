@@ -205,9 +205,10 @@ def test_hvac_action_drying_for_dry_states(hass, state) -> None:
 async def test_set_hvac_mode(coordinator) -> None:
     entity = _entity(coordinator)
     await entity.async_set_hvac_mode(HVACMode.COOL)
-    coordinator.async_set_space.assert_awaited_once()
-    call_kwargs = coordinator.async_set_space.call_args[1]
-    assert call_kwargs["mode"] == QHVACMode.COOL
+    coordinator.async_apply_space_mode.assert_awaited_once_with(
+        "space-001", QHVACMode.COOL
+    )
+    coordinator.async_set_space.assert_not_awaited()
 
 
 async def test_set_temperature_single_heat(coordinator) -> None:

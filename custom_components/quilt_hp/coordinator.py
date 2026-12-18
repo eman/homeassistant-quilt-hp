@@ -27,6 +27,7 @@ from quilt_hp import NotifierStream, QuiltClient
 from quilt_hp.exceptions import QuiltAuthError, QuiltError
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
+from quilt_hp.models.enums import HVACMode
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.outdoor_unit import OutdoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
@@ -204,6 +205,36 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         echoed on the notifier stream, making a write appear to have no effect.
         """
         result = await self._write(lambda: self._client.set_space(space, **kwargs))
+        if self.data:
+            _ = self.data.apply_space(result)
+            self.async_set_updated_data(self.data)
+        return result
+
+    async def async_apply_space_mode(self, space_id: str, mode: HVACMode) -> Space:
+        """Set a room's mode the way the app and the Dial do.
+
+        ``apply_mode`` keeps the room and the comfort preset it is linked to in
+        step (the app and the Dial show the preset, not the room's own mode);
+        ``set_space(mode=...)`` changes only the room and can leave them apart.
+        Its reply carries no room, so the room is fetched and merged into the
+        snapshot to update entities at once.
+        """
+
+        async def _apply() -> Space:
+            outcome = await self._client.apply_mode(
+                mode, rooms=[space_id], system_id=self._system_id
+            )
+            if not outcome.ok:
+                reason = outcome.failure_reason or str(outcome.result)
+                raise HomeAssistantError(
+                    f"Quilt command failed: {reason}",
+                    translation_domain=DOMAIN,
+                    translation_key="command_failed",
+                    translation_placeholders={"error": reason},
+                )
+            return await self._client.get_space(space_id)
+
+        result = await self._write(_apply)
         if self.data:
             _ = self.data.apply_space(result)
             self.async_set_updated_data(self.data)

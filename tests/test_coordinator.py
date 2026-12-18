@@ -19,8 +19,14 @@ from pytest_homeassistant.common import (
 )
 from quilt_hp._proto import quilt_hds_pb2
 from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError, QuiltError
+from quilt_hp.models.actions import ActionOutcome
 from quilt_hp.models.controller import Controller
-from quilt_hp.models.enums import IndoorUnitTestMode, RemoteSensorControlMode
+from quilt_hp.models.enums import (
+    ActionResult,
+    HVACMode as QHVACMode,
+    IndoorUnitTestMode,
+    RemoteSensorControlMode,
+)
 from quilt_hp.models.system import SystemSnapshot
 
 from custom_components.quilt_hp.const import DOMAIN
@@ -646,6 +652,47 @@ async def test_set_space_applies_result_to_snapshot(
     await coordinator.async_set_space(make_space(), mode=None)
 
     assert coordinator.spaces_by_id["space-001"].state.ambient_temperature_c == 25.0
+
+
+async def test_apply_space_mode_applies_fetched_room(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """apply_mode targets the room, then the fetched room updates the snapshot."""
+    client, _stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    client.apply_mode = AsyncMock(
+        return_value=ActionOutcome(result=ActionResult.SUCCESS)
+    )
+    client.get_space = AsyncMock(return_value=make_space(hvac_mode=QHVACMode.COOL))
+
+    await coordinator.async_apply_space_mode("space-001", QHVACMode.COOL)
+
+    client.apply_mode.assert_awaited_once_with(
+        QHVACMode.COOL, rooms=["space-001"], system_id=None
+    )
+    client.set_space.assert_not_awaited()
+    assert coordinator.spaces_by_id["space-001"].controls.hvac_mode == QHVACMode.COOL
+
+
+async def test_apply_space_mode_failed_outcome_raises(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A rejected action raises HomeAssistantError and fetches nothing."""
+    client, _stream = mock_client
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    client.apply_mode = AsyncMock(
+        return_value=ActionOutcome(
+            result=ActionResult.FAILED, failure_reason="room offline"
+        )
+    )
+
+    with pytest.raises(HomeAssistantError, match="room offline"):
+        await coordinator.async_apply_space_mode("space-001", QHVACMode.HEAT)
+    client.get_space.assert_not_awaited()
 
 
 async def test_auth_retry_success_after_relogin(

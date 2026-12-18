@@ -366,6 +366,7 @@ def make_mock_coordinator(hass: HomeAssistant, snapshot=None) -> MagicMock:
     coordinator.stream_death_count = 0
     coordinator.client = MagicMock()
     coordinator.async_set_space = AsyncMock()
+    coordinator.async_apply_space_mode = AsyncMock()
     coordinator.async_set_indoor_unit = AsyncMock()
     coordinator.async_set_schedule_execution = AsyncMock()
     coordinator.async_request_refresh = AsyncMock()
@@ -454,6 +455,8 @@ def mock_client():
     client.invalidate_snapshot = MagicMock()
     client.get_energy = AsyncMock(return_value=[])
     client.set_space = AsyncMock()
+    client.apply_mode = AsyncMock()
+    client.get_space = AsyncMock()
     client.set_indoor_unit = AsyncMock()
     client.set_schedule_execution = AsyncMock()
     client.list_systems = AsyncMock(return_value=[])
