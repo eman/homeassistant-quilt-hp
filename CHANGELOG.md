@@ -8,6 +8,10 @@
   the app and the Dial showing the old mode. The new mode is saved in that preset, so
   it comes back when the preset is applied again (#35).
 
+### Changed
+- Requires quilt-hp-python 0.7.4, whose room writes that change the mode keep the room
+  on a preset with that mode.
+
 ## [6.3.1] - 2026-12-17
 
 ### Fixed
