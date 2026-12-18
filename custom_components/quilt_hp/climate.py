@@ -264,8 +264,11 @@ class QuiltClimateEntity(QuiltEntity, ClimateEntity):
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        quilt_mode = _HA_TO_Q[hvac_mode]
-        await self.coordinator.async_set_space(self._space, mode=quilt_mode)
+        # apply_mode, not set_space: the app and the Dial show the room's
+        # linked preset, so the preset's mode must change with the room's.
+        await self.coordinator.async_apply_space_mode(
+            self._space_id, _HA_TO_Q[hvac_mode]
+        )
         await self._async_refresh_if_not_streaming()
 
     @override

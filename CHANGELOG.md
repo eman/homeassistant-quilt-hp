@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- Changing a room's mode from Home Assistant now changes the preset the room is on as
+  well, as the Quilt app does. Before, switching between modes (e.g. Heat to Cool) left
+  the app and the Dial showing the old mode. The new mode is saved in that preset, so
+  it comes back when the preset is applied again (#35).
+
 ## [6.3.1] - 2026-12-17
 
 ### Fixed
