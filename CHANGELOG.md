@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [6.3.2] - 2026-12-17
+
 ### Fixed
 - Changing a room's mode from Home Assistant now changes the preset the room is on as
   well, as the Quilt app does. Before, switching between modes (e.g. Heat to Cool) left
@@ -9,8 +11,8 @@
   it comes back when the preset is applied again (#35).
 
 ### Changed
-- Requires quilt-hp-python 0.7.4, whose room writes that change the mode keep the room
-  on a preset with that mode.
+- Requires `quilt-hp-python>=0.7.4,<0.8`, whose room writes that change the mode keep
+  the room on a preset with that mode.
 
 ## [6.3.1] - 2026-12-17
 
@@ -514,7 +516,8 @@
 - JWT token persistence via `HATokenStore` (HA `Storage` API)
 - Automatic token refresh with transparent re-login on expiry
 
-[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.1...HEAD
+[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.2...HEAD
+[6.3.2]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.1...v6.3.2
 [6.3.1]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.0...v6.3.1
 [6.3.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.2.0...v6.3.0
 [6.2.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.1.0...v6.2.0
