@@ -335,7 +335,9 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         except HomeAssistantError:
             # Includes ConfigEntryAuthFailed from the auth retry.
             raise
-        except QuiltError as err:
+        except (QuiltError, ValueError) as err:
+            # The library raises ValueError for a value it refuses to send,
+            # such as a setpoint outside 8-40 °C.
             raise HomeAssistantError(
                 f"Quilt command failed: {err}",
                 translation_domain=DOMAIN,
