@@ -8,7 +8,8 @@
 - A setpoint that can't be sent to Quilt now shows a clear error.
 
 ### Changed
-- Requires `quilt-hp-python>=0.7.5,<0.8`, which has the placeholder fix.
+- Requires `quilt-hp-python>=0.7.6,<0.8`, which has the placeholder fix, no longer installs
+  boto3, and uses less memory.
 
 ## [6.3.2] - 2026-12-17
 

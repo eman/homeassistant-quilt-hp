@@ -552,16 +552,6 @@ async def test_restart_backoff_reset_after_long_session_with_reconnects(
 # ── Auth retry ────────────────────────────────────────────────────────────────
 
 
-def _cognito_error(code: str) -> QuiltAuthError:
-    """Build a QuiltAuthError the way the library wraps a Cognito ClientError."""
-    from botocore.exceptions import ClientError
-
-    cause = ClientError({"Error": {"Code": code, "Message": "x"}}, "InitiateAuth")
-    err = QuiltAuthError(f"Token refresh failed [{code}]: x")
-    err.__cause__ = cause
-    return err
-
-
 @pytest.mark.parametrize(
     "login_error",
     [
@@ -593,7 +583,9 @@ async def test_auth_retry_rejected_refresh_token_reauths(
     coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
     await coordinator.async_setup()
 
-    client.login = AsyncMock(side_effect=_cognito_error("NotAuthorizedException"))
+    client.login = AsyncMock(
+        side_effect=QuiltAuthError("Token refresh failed [NotAuthorizedException]: x")
+    )
     with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._with_auth_retry(
             AsyncMock(side_effect=QuiltAuthError("expired"))
