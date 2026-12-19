@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+- Changing one setpoint of a room that is on no longer sends back a leftover 8 °C or
+  40 °C placeholder as the other one.
+- A setpoint that can't be sent to Quilt now shows a clear error.
+
+### Changed
+- Requires `quilt-hp-python>=0.7.5,<0.8`, which has the placeholder fix.
+
 ## [6.3.2] - 2026-12-17
 
 ### Fixed

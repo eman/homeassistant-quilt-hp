@@ -764,15 +764,16 @@ async def test_auth_retry_does_not_string_match_other_quilt_errors(
 # ── Writes ────────────────────────────────────────────────────────────────────
 
 
-async def test_write_wraps_quilt_error_in_home_assistant_error(
-    hass: HomeAssistant, mock_client
+@pytest.mark.parametrize("error", [QuiltError("bad request"), ValueError("8-40 °C")])
+async def test_write_wraps_library_errors_in_home_assistant_error(
+    hass: HomeAssistant, mock_client, error: Exception
 ) -> None:
     client, _stream = mock_client
     coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
     await coordinator.async_setup()
 
     space = make_space()
-    client.set_space = AsyncMock(side_effect=QuiltError("bad request"))
+    client.set_space = AsyncMock(side_effect=error)
 
     with pytest.raises(HomeAssistantError, match="Quilt command failed") as excinfo:
         await coordinator.async_set_space(space, mode=space.controls.hvac_mode)
