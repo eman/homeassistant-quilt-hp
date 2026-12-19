@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [6.3.3] - 2026-12-18
+
 ### Fixed
 - Changing one setpoint of a room that is on no longer sends back a leftover 8 °C or
   40 °C placeholder as the other one.
@@ -525,7 +527,8 @@
 - JWT token persistence via `HATokenStore` (HA `Storage` API)
 - Automatic token refresh with transparent re-login on expiry
 
-[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.2...HEAD
+[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.3...HEAD
+[6.3.3]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.2...v6.3.3
 [6.3.2]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.1...v6.3.2
 [6.3.1]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.0...v6.3.1
 [6.3.0]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.2.0...v6.3.0
