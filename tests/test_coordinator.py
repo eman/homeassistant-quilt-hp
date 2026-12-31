@@ -23,6 +23,7 @@ from quilt_hp.models.actions import ActionOutcome
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import (
     ActionResult,
+    ComfortSettingType,
     HVACMode as QHVACMode,
     IndoorUnitTestMode,
     RemoteSensorControlMode,
@@ -184,6 +185,39 @@ async def test_stream_space_update_applies_to_snapshot(
     handler(make_space(ambient_temp_c=25.0))
 
     assert coordinator.spaces_by_id["space-001"].state.ambient_temperature_c == 25.0
+
+
+async def test_room_leaves_away_when_header_date_goes_backwards(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """A room returning from Away can come with a header date from long before."""
+    now = dt_util.utcnow()
+    away = make_space(hvac_mode=QHVACMode.AUTO)
+    away.controls.comfort_setting_id = "cs-away"
+    away.controls_written_at = away.controls_updated_at = now - timedelta(hours=6)
+    away.active_comfort_setting_type = ComfortSettingType.AWAY
+    client, stream = mock_client
+    client.get_snapshot = AsyncMock(
+        return_value=make_snapshot(
+            spaces=[away],
+            comfort_settings=[
+                make_comfort_setting(),
+                make_comfort_setting(cs_id="cs-away", cs_type=ComfortSettingType.AWAY),
+            ],
+        )
+    )
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+    assert coordinator.spaces_by_id["space-001"].is_away
+
+    back = make_space(hvac_mode=QHVACMode.HEAT)
+    back.controls_written_at = now - timedelta(days=400)
+    back.controls_updated_at = now - timedelta(minutes=1)
+    get_stream_callback(stream, "on_space_update")(back)
+
+    space = coordinator.spaces_by_id["space-001"]
+    assert space.controls.hvac_mode is QHVACMode.HEAT
+    assert not space.is_away
 
 
 async def test_stream_idu_update_applies_to_snapshot(
