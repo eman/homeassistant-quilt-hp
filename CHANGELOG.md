@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed
+- A room no longer stays on its Away mode and setpoints after it returns from Away.
+- A device whose clock is fast no longer freezes its own readings, and it goes offline on
+  time when it stops reporting.
+- An indoor unit or Dial that is removed or added during a poll no longer briefly comes
+  back or disappears.
+
+### Changed
+- Requires `quilt-hp-python>=0.7.7,<0.8`, which has these fixes.
+
 ## [6.3.3] - 2026-12-18
 
 ### Fixed
