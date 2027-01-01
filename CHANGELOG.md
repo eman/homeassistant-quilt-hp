@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [6.3.4] - 2026-12-31
+
 ### Fixed
 - A temperature set from Home Assistant is now kept after the room returns from Away or is
   turned off and on. Before, only the room changed and not the preset it is on, so the old
