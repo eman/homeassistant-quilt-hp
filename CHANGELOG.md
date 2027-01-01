@@ -15,7 +15,7 @@
   back or disappears.
 
 ### Changed
-- Requires `quilt-hp-python>=0.7.7,<0.8`, which has these fixes.
+- Requires `quilt-hp-python>=0.7.7,<0.8`, which has the other three fixes.
 
 ## [6.3.3] - 2026-12-18
 
@@ -542,7 +542,8 @@
 - JWT token persistence via `HATokenStore` (HA `Storage` API)
 - Automatic token refresh with transparent re-login on expiry
 
-[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.3...HEAD
+[Unreleased]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.4...HEAD
+[6.3.4]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.3...v6.3.4
 [6.3.3]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.2...v6.3.3
 [6.3.2]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.1...v6.3.2
 [6.3.1]: https://github.com/eman/homeassistant-quilt-hp/compare/v6.3.0...v6.3.1
