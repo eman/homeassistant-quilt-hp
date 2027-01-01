@@ -58,6 +58,10 @@ _Q_TO_HA: dict[QHVACMode, HVACMode] = {
     QHVACMode.FALLBACK_OFF: HVACMode.OFF,
 }
 
+_SETPOINT_MODES: frozenset[HVACMode] = frozenset(
+    {HVACMode.HEAT, HVACMode.COOL, HVACMode.HEAT_COOL}
+)
+
 _HA_TO_Q: dict[HVACMode, QHVACMode] = {
     HVACMode.OFF: QHVACMode.STANDBY,
     HVACMode.COOL: QHVACMode.COOL,
@@ -179,7 +183,7 @@ class QuiltClimateEntity(QuiltEntity, ClimateEntity):
 
     @property
     def _supports_setpoint_display(self) -> bool:
-        return self.hvac_mode in (HVACMode.HEAT, HVACMode.COOL, HVACMode.HEAT_COOL)
+        return self.hvac_mode in _SETPOINT_MODES
 
     @property
     def _active_comfort_setting(self) -> ComfortSetting | None:
@@ -275,18 +279,35 @@ class QuiltClimateEntity(QuiltEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         heat_sp = kwargs.get(ATTR_TARGET_TEMP_LOW)
         cool_sp = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        temp = kwargs.get(ATTR_TEMPERATURE)
 
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
-            if self.hvac_mode == HVACMode.HEAT:
+        # Quilt saves setpoints sent to an away room in its Active preset.
+        mode = self.hvac_mode
+        if self._space.is_away:
+            active = self._comfort_setting_of_type(ComfortSettingType.ACTIVE)
+            # A range is the Away one shown in HA, so it must not go there.
+            mode = (
+                _Q_TO_HA.get(active.hvac_mode) if active and temp is not None else None
+            )
+
+        if temp is not None:
+            if mode == HVACMode.HEAT:
                 heat_sp = temp
             else:
                 cool_sp = temp
 
-        await self.coordinator.async_set_space(
-            self._space,
-            heat_setpoint_c=heat_sp,
-            cool_setpoint_c=cool_sp,
-        )
+        if mode in _SETPOINT_MODES:
+            # Also saves them in the room's preset, as the app does.
+            await self.coordinator.async_apply_space_temperatures(
+                self._space_id, heat_c=heat_sp, cool_c=cool_sp
+            )
+        else:
+            # Off, Fan and Dry have no setpoints to save.
+            await self.coordinator.async_set_space(
+                self._space,
+                heat_setpoint_c=heat_sp,
+                cool_setpoint_c=cool_sp,
+            )
         await self._async_refresh_if_not_streaming()
 
     # ------------------------------------------------------------------

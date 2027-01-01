@@ -702,6 +702,41 @@ async def test_apply_space_mode_applies_fetched_room(
     assert coordinator.spaces_by_id["space-001"].controls.hvac_mode == QHVACMode.COOL
 
 
+async def test_apply_space_temperatures_updates_room_and_preset(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """The room and its preset are both refreshed: leaving Away sends the preset."""
+    client, _stream = mock_client
+    room = make_space(heat_setpoint_c=20.0)
+    preset_id = room.controls.comfort_setting_id
+    client.get_snapshot.return_value = make_snapshot(
+        spaces=[room],
+        comfort_settings=[make_comfort_setting(cs_id=preset_id, heat_setpoint_c=20.0)],
+    )
+    coordinator = QuiltCoordinator(hass, make_entry_mock(), "user@example.com")
+    await coordinator.async_setup()
+
+    client.apply_temperatures = AsyncMock(
+        return_value=ActionOutcome(result=ActionResult.SUCCESS)
+    )
+    client.get_space = AsyncMock(return_value=make_space(heat_setpoint_c=22.0))
+    client.get_comfort_setting = AsyncMock(
+        return_value=make_comfort_setting(cs_id=preset_id, heat_setpoint_c=22.0)
+    )
+
+    await coordinator.async_apply_space_temperatures(
+        "space-001", heat_c=22.0, cool_c=None
+    )
+
+    client.apply_temperatures.assert_awaited_once_with(
+        heat_c=22.0, cool_c=None, rooms=["space-001"], system_id=None
+    )
+    client.get_comfort_setting.assert_awaited_once_with(preset_id)
+    client.set_space.assert_not_awaited()
+    assert coordinator.spaces_by_id["space-001"].controls.heating_setpoint_c == 22.0
+    assert coordinator.cs_by_id[preset_id].heating_setpoint_c == 22.0
+
+
 async def test_apply_space_mode_failed_outcome_raises(
     hass: HomeAssistant, mock_client
 ) -> None:

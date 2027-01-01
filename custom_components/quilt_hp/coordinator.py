@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from quilt_hp import NotifierStream, QuiltClient
 from quilt_hp.exceptions import QuiltAuthError, QuiltError
+from quilt_hp.models.actions import ActionOutcome
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import HVACMode
@@ -216,14 +217,45 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         ``apply_mode`` keeps the room and the comfort preset it is linked to in
         step (the app and the Dial show the preset, not the room's own mode);
         ``set_space(mode=...)`` changes only the room and can leave them apart.
-        Its reply carries no room, so the room is fetched and merged into the
-        snapshot to update entities at once.
+        """
+        return await self._async_apply_to_space(
+            space_id,
+            lambda: self._client.apply_mode(
+                mode, rooms=[space_id], system_id=self._system_id
+            ),
+        )
+
+    async def async_apply_space_temperatures(
+        self, space_id: str, *, heat_c: float | None, cool_c: float | None
+    ) -> Space:
+        """Set a room's setpoints the way the app and the Dial do.
+
+        Like the mode, they are also saved in the comfort preset the room is
+        linked to. With ``set_space()`` they are lost the next time the preset
+        is applied: after Away, or when the room is turned off and on.
+        """
+        return await self._async_apply_to_space(
+            space_id,
+            lambda: self._client.apply_temperatures(
+                heat_c=heat_c,
+                cool_c=cool_c,
+                rooms=[space_id],
+                system_id=self._system_id,
+            ),
+        )
+
+    async def _async_apply_to_space(
+        self, space_id: str, action: Callable[[], Awaitable[ActionOutcome]]
+    ) -> Space:
+        """Run an action that changes a room and its linked comfort preset.
+
+        The reply carries neither, so both are fetched and merged into the
+        snapshot. That updates entities at once, and the preset has to be
+        current because leaving Away sends its stored mode and setpoints.
         """
 
-        async def _apply() -> Space:
-            outcome = await self._client.apply_mode(
-                mode, rooms=[space_id], system_id=self._system_id
-            )
+        async def _apply() -> tuple[Space, ComfortSetting | None]:
+            outcome = await action()
             if not outcome.ok:
                 reason = outcome.failure_reason or str(outcome.result)
                 raise HomeAssistantError(
@@ -232,13 +264,19 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
                     translation_key="command_failed",
                     translation_placeholders={"error": reason},
                 )
-            return await self._client.get_space(space_id)
+            space = await self._client.get_space(space_id)
+            preset_id = space.controls.comfort_setting_id_or_none
+            if preset_id is None:
+                return space, None
+            return space, await self._client.get_comfort_setting(preset_id)
 
-        result = await self._write(_apply)
+        space, preset = await self._write(_apply)
         if self.data:
-            _ = self.data.apply_space(result)
+            if preset is not None:
+                _ = self.data.apply_comfort_setting(preset)
+            _ = self.data.apply_space(space)
             self.async_set_updated_data(self.data)
-        return result
+        return space
 
     async def async_set_indoor_unit(
         self, indoor_unit: IndoorUnit, **kwargs: Any
