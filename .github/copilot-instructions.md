@@ -146,8 +146,9 @@ stale devices are removed from the registry in `__init__.py` at setup.
 
 **Write operations:**
 
-Entities call `coordinator.async_set_space()` / `async_set_indoor_unit()` /
-`async_set_schedule_execution()`. These wrap the client call with one transparent
+Entities call `coordinator.async_apply_space_mode()` / `async_apply_space_temperatures()`
+(which also save the value in the room's linked comfort preset, as the app does) /
+`async_set_space()` / `async_set_indoor_unit()` / `async_set_schedule_execution()`. These wrap the client call with one transparent
 re-login retry on `QuiltAuthError` (raising `ConfigEntryAuthFailed` if re-login fails)
 and translate any other `QuiltError` into `HomeAssistantError` so entity actions
 surface failures to the user. Entities then call `_async_refresh_if_not_streaming()`

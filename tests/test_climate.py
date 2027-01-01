@@ -215,9 +215,10 @@ async def test_set_temperature_single_heat(coordinator) -> None:
     entity = _entity(coordinator)
     # Coordinator fixture sets mode to HEAT by default
     await entity.async_set_temperature(temperature=23.0)
-    coordinator.async_set_space.assert_awaited_once()
-    call_kwargs = coordinator.async_set_space.call_args[1]
-    assert call_kwargs["heat_setpoint_c"] == 23.0
+    coordinator.async_apply_space_temperatures.assert_awaited_once_with(
+        "space-001", heat_c=23.0, cool_c=None
+    )
+    coordinator.async_set_space.assert_not_awaited()
 
 
 async def test_set_temperature_single_cool(hass) -> None:
@@ -225,18 +226,27 @@ async def test_set_temperature_single_cool(hass) -> None:
     coordinator = make_mock_coordinator(hass, make_snapshot(spaces=[space]))
     entity = _entity(coordinator)
     await entity.async_set_temperature(temperature=24.0)
-    coordinator.async_set_space.assert_awaited_once()
-    call_kwargs = coordinator.async_set_space.call_args[1]
-    assert call_kwargs["cool_setpoint_c"] == 24.0
+    coordinator.async_apply_space_temperatures.assert_awaited_once_with(
+        "space-001", heat_c=None, cool_c=24.0
+    )
 
 
 async def test_set_temperature_range(coordinator) -> None:
     entity = _entity(coordinator)
     await entity.async_set_temperature(target_temp_low=19.0, target_temp_high=27.0)
+    coordinator.async_apply_space_temperatures.assert_awaited_once_with(
+        "space-001", heat_c=19.0, cool_c=27.0
+    )
+
+
+@pytest.mark.parametrize("mode", [QHVACMode.STANDBY, QHVACMode.FAN, QHVACMode.DRY])
+async def test_set_temperature_without_setpoints_leaves_preset(hass, mode) -> None:
+    """A mode without setpoints must not save one in the room's preset."""
+    space = make_space(hvac_mode=mode)
+    coordinator = make_mock_coordinator(hass, make_snapshot(spaces=[space]))
+    await _entity(coordinator).async_set_temperature(temperature=24.0)
+    coordinator.async_apply_space_temperatures.assert_not_awaited()
     coordinator.async_set_space.assert_awaited_once()
-    call_kwargs = coordinator.async_set_space.call_args[1]
-    assert call_kwargs["heat_setpoint_c"] == 19.0
-    assert call_kwargs["cool_setpoint_c"] == 27.0
 
 
 @pytest.mark.parametrize(
@@ -372,6 +382,38 @@ async def test_set_preset_none_while_away_restores_active(away_coordinator) -> N
     kwargs = away_coordinator.async_set_space.call_args[1]
     assert sent_space.controls.comfort_setting_id == "cs-active"
     assert kwargs["mode"] == QHVACMode.HEAT
+
+
+@pytest.mark.parametrize(
+    ("active_mode", "heat_c", "cool_c"),
+    [(QHVACMode.HEAT, 20.5, None), (QHVACMode.COOL, None, 20.5)],
+)
+async def test_set_temperature_while_away_uses_active_mode(
+    away_coordinator, active_mode, heat_c, cool_c
+) -> None:
+    """Quilt saves it in the Active preset, so that preset's mode decides."""
+    away_coordinator.cs_by_space_id = {
+        "space-001": [
+            make_comfort_setting(
+                cs_id="cs-active",
+                cs_type=ComfortSettingType.ACTIVE,
+                hvac_mode=active_mode,
+            )
+        ]
+    }
+    await _entity(away_coordinator).async_set_temperature(temperature=20.5)
+    away_coordinator.async_apply_space_temperatures.assert_awaited_once_with(
+        "space-001", heat_c=heat_c, cool_c=cool_c
+    )
+
+
+async def test_set_range_while_away_leaves_active_preset(away_coordinator) -> None:
+    """Editing the Away range changes only the room, not the Active preset."""
+    await _entity(away_coordinator).async_set_temperature(
+        target_temp_low=17.0, target_temp_high=27.0
+    )
+    away_coordinator.async_apply_space_temperatures.assert_not_awaited()
+    away_coordinator.async_set_space.assert_awaited_once()
 
 
 async def test_set_preset_none_when_not_away_is_noop(coordinator) -> None:

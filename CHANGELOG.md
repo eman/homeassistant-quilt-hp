@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- A temperature set from Home Assistant is now kept after the room returns from Away or is
+  turned off and on. Before, only the room changed and not the preset it is on, so the old
+  temperature came back. As in the Quilt app, it is now saved in that preset.
 - A room no longer stays on its Away mode and setpoints after it returns from Away.
 - A device whose clock is fast no longer freezes its own readings, and it goes offline on
   time when it stops reporting.
