@@ -231,8 +231,11 @@ async def test_set_temperature_single_cool(hass) -> None:
     )
 
 
-async def test_set_temperature_range(coordinator) -> None:
+async def test_set_temperature_range(hass) -> None:
+    space = make_space(hvac_mode=QHVACMode.AUTO)
+    coordinator = make_mock_coordinator(hass, make_snapshot(spaces=[space]))
     entity = _entity(coordinator)
+    assert entity.hvac_mode == HVACMode.HEAT_COOL
     await entity.async_set_temperature(target_temp_low=19.0, target_temp_high=27.0)
     coordinator.async_apply_space_temperatures.assert_awaited_once_with(
         "space-001", heat_c=19.0, cool_c=27.0
